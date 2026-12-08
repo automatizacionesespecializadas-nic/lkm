@@ -10,6 +10,7 @@ import (
 	"github.com/lkmio/avformat/utils"
 	"github.com/lkmio/lkm/flv"
 	"github.com/lkmio/lkm/gb28181"
+	"github.com/lkmio/lkm/jt1078"
 	"github.com/lkmio/lkm/hls"
 	"github.com/lkmio/lkm/log"
 	"github.com/lkmio/lkm/rtc"
@@ -728,10 +729,77 @@ func (api *ApiServer) OnRecordStop(w http.ResponseWriter, req *http.Request) {
 
 // OnJT1078Talk maneja provisionalmente el endpoint WebSocket de audio JT1078.
 // La autenticación y el envío de audio se implementarán en el siguiente paso.
+
 func (api *ApiServer) OnJT1078Talk(w http.ResponseWriter, r *http.Request) {
-	http.Error(
-		w,
-		"JT1078 talkback: autenticacion pendiente",
-		http.StatusNotImplemented,
-	)
+    terminalID := strings.TrimSpace(r.URL.Query().Get("terminal_id"))
+    channel := strings.TrimSpace(r.URL.Query().Get("channel"))
+
+    if len(terminalID) != 12 {
+        http.Error(w, "terminal_id debe tener 12 digitos", http.StatusBadRequest)
+        return
+    }
+
+    for _, c := range terminalID {
+        if c < '0' || c > '9' {
+            http.Error(w, "terminal_id invalido", http.StatusBadRequest)
+            return
+        }
+    }
+
+    if channel == "" {
+        channel = "1"
+    }
+
+    channelNumber, err := strconv.Atoi(channel)
+    if err != nil || channelNumber < 1 || channelNumber > 255 {
+        http.Error(w, "channel invalido", http.StatusBadRequest)
+        return
+    }
+
+    sessionID := terminalID + "/" + strconv.Itoa(channelNumber)
+    session := jt1078.GetSession(sessionID)
+
+    if session == nil {
+        http.Error(w, "No existe una sesion JT1078 activa para esta camara", http.StatusNotFound)
+        return
+    }
+
+    sender := session.GetTalkSender()
+    if sender == nil {
+        http.Error(w, "No se pudo inicializar el transmisor de audio", http.StatusInternalServerError)
+        return
+    }
+
+    conn, err := api.upgrader.Upgrade(w, r, nil)
+    if err != nil {
+        log.Sugar().Errorf("Error iniciando WebSocket de audio: %v", err)
+        return
+    }
+    defer conn.Close()
+
+    conn.SetReadLimit(64 * 1024)
+
+    log.Sugar().Infof("Audio bidireccional conectado: terminal=%s canal=%d", terminalID, channelNumber)
+
+    defer log.Sugar().Infof("Audio bidireccional desconectado: terminal=%s canal=%d", terminalID, channelNumber)
+
+    for {
+        messageType, audioData, err := conn.ReadMessage()
+        if err != nil {
+            break
+        }
+
+        if messageType != websocket.BinaryMessage {
+            continue
+        }
+
+        if len(audioData) == 0 {
+            continue
+        }
+
+        if err := sender.SendAudio(audioData, "pcm", "g711a"); err != nil {
+            log.Sugar().Errorf("Error enviando audio a terminal %s: %v", terminalID, err)
+            break
+        }
+    }
 }
