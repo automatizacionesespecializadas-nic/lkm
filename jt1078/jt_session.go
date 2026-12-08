@@ -2,9 +2,9 @@ package jt1078
 
 import (
     "fmt"
-    "github.com/lkmio/avformat"
     "github.com/lkmio/lkm/stream"
     "github.com/lkmio/transport"
+    "log"
     "net"
     "strconv"
     "time"
