@@ -1,3 +1,4 @@
+
 package main
 
 import (
@@ -37,7 +38,6 @@ func init() {
 				return true
 			},
 		},
-
 		router: mux.NewRouter(),
 	}
 }
@@ -120,24 +120,27 @@ func startApiServer(addr string) {
 		apiServer.router.HandleFunc("/{source}/{stream}.rtc", filterSourceID(apiServer.onRtc, ".rtc"))
 	}
 
-	apiServer.router.HandleFunc("/api/v1/source/list", apiServer.OnSourceList)                           // 查询所有推流源
-	apiServer.router.HandleFunc("/api/v1/source/close", withJsonParams(apiServer.OnSourceClose, &IDS{})) // 关闭推流源
-	apiServer.router.HandleFunc("/api/v1/sink/list", withJsonParams(apiServer.OnSinkList, &IDS{}))       // 查询某个推流源下，所有的拉流端列表
-	apiServer.router.HandleFunc("/api/v1/sink/close", withJsonParams(apiServer.OnSinkClose, &IDS{}))     // 关闭拉流端
-	apiServer.router.HandleFunc("/api/v1/sink/add", withJsonParams(apiServer.OnSinkAdd, &GBOffer{}))     // 级联/广播/JT转GB
-	apiServer.router.HandleFunc("/api/v1/record/start", apiServer.OnRecordStart)                         // 开启录制
-	apiServer.router.HandleFunc("/api/v1/record/stop", apiServer.OnRecordStop)                           // 关闭录制
+	apiServer.router.HandleFunc("/api/v1/source/list", apiServer.OnSourceList)
+	apiServer.router.HandleFunc("/api/v1/source/close", withJsonParams(apiServer.OnSourceClose, &IDS{}))
+	apiServer.router.HandleFunc("/api/v1/sink/list", withJsonParams(apiServer.OnSinkList, &IDS{}))
+	apiServer.router.HandleFunc("/api/v1/sink/close", withJsonParams(apiServer.OnSinkClose, &IDS{}))
+	apiServer.router.HandleFunc("/api/v1/sink/add", withJsonParams(apiServer.OnSinkAdd, &GBOffer{}))
+	apiServer.router.HandleFunc("/api/v1/record/start", apiServer.OnRecordStart)
+	apiServer.router.HandleFunc("/api/v1/record/stop", apiServer.OnRecordStop)
 
-	apiServer.router.HandleFunc("/api/v1/streams/statistics", nil) // 统计所有推拉流
+	apiServer.router.HandleFunc("/api/v1/streams/statistics", nil)
 
 	if stream.AppConfig.GB28181.Enable {
-		apiServer.router.HandleFunc("/ws/v1/gb28181/talk", apiServer.OnGBTalk)                                                // 对讲的主讲人WebSocket连接
-		apiServer.router.HandleFunc("/api/v1/control/ws-talk/{device}/{channel}", apiServer.OnLiveGBSTalk)                    // livegbs一对一对讲
-		apiServer.router.HandleFunc("/api/v1/gb28181/source/create", withJsonParams(apiServer.OnGBOfferCreate, &SourceSDP{})) // 创建国标源
-		apiServer.router.HandleFunc("/api/v1/gb28181/answer/set", withJsonParams(apiServer.OnGBSourceConnect, &SourceSDP{}))  // 设置应答sdp, 如果是active模式拉流, 设置对方的地址. 下载文件设置文件大小
+		apiServer.router.HandleFunc("/ws/v1/gb28181/talk", apiServer.OnGBTalk)
+		apiServer.router.HandleFunc("/api/v1/control/ws-talk/{device}/{channel}", apiServer.OnLiveGBSTalk)
+		apiServer.router.HandleFunc("/api/v1/gb28181/source/create", withJsonParams(apiServer.OnGBOfferCreate, &SourceSDP{}))
+		apiServer.router.HandleFunc("/api/v1/gb28181/answer/set", withJsonParams(apiServer.OnGBSourceConnect, &SourceSDP{}))
 		apiServer.router.HandleFunc("/api/v1/gb28181/speed/set", withJsonParams(apiServer.OnGBSpeedSet, &SourceSDP{}))
 	}
-    apiServer.router.HandleFunc("/ws/v1/jt1078/talk", apiServer.OnJT1078Talk)                                            // Audio bidireccional para cámaras JT1078
+
+	// Audio bidireccional para cámaras JT1078
+	apiServer.router.HandleFunc("/ws/v1/jt1078/talk", apiServer.OnJT1078Talk)
+
 	apiServer.router.HandleFunc("/api/v1/gc/force", func(writer http.ResponseWriter, request *http.Request) {
 		runtime.GC()
 	})
@@ -149,15 +152,13 @@ func startApiServer(addr string) {
 	http.Handle("/", apiServer.router)
 
 	srv := &http.Server{
-		Handler: apiServer.router,
-		Addr:    addr,
-		// Good practice: enforce timeouts for servers you create!
+		Handler:      apiServer.router,
+		Addr:         addr,
 		WriteTimeout: 30 * time.Second,
 		ReadTimeout:  30 * time.Second,
 	}
 
 	err := srv.ListenAndServe()
-
 	if err != nil {
 		panic(err)
 	}
@@ -412,12 +413,12 @@ func (api *ApiServer) OnSourceList(w http.ResponseWriter, r *http.Request) {
 
 	type SourceDetails struct {
 		ID        string    `json:"id"`
-		Protocol  string    `json:"protocol"`   // 推流协议
-		Time      time.Time `json:"time"`       // 推流时间
-		SinkCount int       `json:"sink_count"` // 播放端计数
-		Bitrate   string    `json:"bitrate"`    // 码率统计
-		Tracks    []string  `json:"tracks"`     // 每路流编码器ID
-		Urls      []string  `json:"urls"`       // 拉流地址
+		Protocol  string    `json:"protocol"`
+		Time      time.Time `json:"time"`
+		SinkCount int       `json:"sink_count"`
+		Bitrate   string    `json:"bitrate"`
+		Tracks    []string  `json:"tracks"`
+		Urls      []string  `json:"urls"`
 	}
 
 	var details []SourceDetails
@@ -433,7 +434,7 @@ func (api *ApiServer) OnSourceList(w http.ResponseWriter, r *http.Request) {
 			Protocol:  source.GetType().String(),
 			Time:      source.CreateTime(),
 			SinkCount: source.GetTransStreamPublisher().SinkCount(),
-			Bitrate:   strconv.Itoa(source.GetBitrateStatistics().PreviousSecond()/1024) + "KBS", // 后续开发
+			Bitrate:   strconv.Itoa(source.GetBitrateStatistics().PreviousSecond()/1024) + "KBS",
 			Tracks:    codecs,
 			Urls:      stream.GetStreamPlayUrls(source.GetID()),
 		})
@@ -451,22 +452,20 @@ func (api *ApiServer) OnSinkList(v *IDS, w http.ResponseWriter, r *http.Request)
 
 	type SinkDetails struct {
 		ID       string    `json:"id"`
-		Protocol string    `json:"protocol"` // 拉流协议
-		Time     time.Time `json:"time"`     // 拉流时间
-		Bitrate  string    `json:"bitrate"`  // 码率统计
-		Tracks   []string  `json:"tracks"`   // 每路流编码器ID
+		Protocol string    `json:"protocol"`
+		Time     time.Time `json:"time"`
+		Bitrate  string    `json:"bitrate"`
+		Tracks   []string  `json:"tracks"`
 	}
 
 	var details []SinkDetails
 	sinks := source.GetTransStreamPublisher().Sinks()
 	for _, sink := range sinks {
-		details = append(details,
-			SinkDetails{
-				ID:       stream.SinkID2String(sink.GetID()),
-				Protocol: sink.GetProtocol().String(),
-				Time:     sink.CreateTime(),
-			},
-		)
+		details = append(details, SinkDetails{
+			ID:       stream.SinkID2String(sink.GetID()),
+			Protocol: sink.GetProtocol().String(),
+			Time:     sink.CreateTime(),
+		})
 	}
 
 	httpResponseOK(w, details)
@@ -603,8 +602,8 @@ func (api *ApiServer) OnStreamInfo(w http.ResponseWriter, r *http.Request) {
 			PlaybackProgress:  progress,
 			Progress:          progress,
 		}
-
 	}
+
 	statistics := source.GetBitrateStatistics()
 	response := struct {
 		*DownloadInfo
@@ -629,7 +628,7 @@ func (api *ApiServer) OnStreamInfo(w http.ResponseWriter, r *http.Request) {
 		RTPLostCount          int    `json:"RTPLostCount"`
 		RTPLostRate           int    `json:"RTPLostRate"`
 		RTSP                  string `json:"RTSP"`
-		RecordStartAt         string `json:"RecordStartAt"` // 录制时间
+		RecordStartAt         string `json:"RecordStartAt"`
 		RelaySize             int    `json:"RelaySize"`
 		SMSID                 string `json:"SMSID"`
 		SnapURL               string `json:"SnapURL"`
@@ -687,7 +686,6 @@ func (api *ApiServer) OnStreamInfo(w http.ResponseWriter, r *http.Request) {
 			response.SourceAudioSampleRate = track.Stream.AudioConfig.SampleRate
 		} else if utils.AVMediaTypeVideo == track.Stream.MediaType {
 			response.SourceVideoCodecName = track.Stream.CodecID.String()
-			// response.SourceVideoFrameRate
 			if track.Stream.CodecParameters != nil {
 				response.SourceVideoWidth = track.Stream.CodecParameters.Width()
 				response.SourceVideoHeight = track.Stream.CodecParameters.Height()
@@ -714,7 +712,6 @@ func (api *ApiServer) OnRecordStart(w http.ResponseWriter, req *http.Request) {
 			DownloadURL: source.GetTransStreamPublisher().GetRecordStreamPlayUrl(),
 		})
 	}
-
 }
 
 func (api *ApiServer) OnRecordStop(w http.ResponseWriter, req *http.Request) {
@@ -727,4 +724,14 @@ func (api *ApiServer) OnRecordStop(w http.ResponseWriter, req *http.Request) {
 		w.WriteHeader(http.StatusBadRequest)
 		httpResponseJson(w, err.Error())
 	}
+}
+
+// OnJT1078Talk maneja provisionalmente el endpoint WebSocket de audio JT1078.
+// La autenticación y el envío de audio se implementarán en el siguiente paso.
+func (api *ApiServer) OnJT1078Talk(w http.ResponseWriter, r *http.Request) {
+	http.Error(
+		w,
+		"JT1078 talkback: autenticacion pendiente",
+		http.StatusNotImplemented,
+	)
 }
