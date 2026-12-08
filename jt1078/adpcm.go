@@ -33,8 +33,7 @@ type ADPCMALayout struct {
 	HighNibbleFirst bool
 }
 
-// DefaultADPCMALayout es el formato IMA/WAV estandar. SUPOSICION: no esta
-// verificada contra la Streamax; confirmar con adpcm_probe_test.go.
+// DefaultADPCMALayout es el formato IMA/WAV estandar.
 var DefaultADPCMALayout = ADPCMALayout{BlockHeader: true, HighNibbleFirst: false}
 
 // ADPCMADecoder conserva el estado entre tramas (solo se usa sin BlockHeader).
@@ -171,6 +170,14 @@ func (d *ADPCMADecoder) ADPCMAFrameToG711A(frame []byte) []byte {
 	pcm, err := d.Decode(frame)
 	if err != nil || len(pcm) == 0 {
 		return nil
+	}
+	if len(pcm) < 160 && len(pcm) > 16 {
+		n := 16
+		start := len(pcm) - n
+		for i := 0; i < n; i++ {
+			factor := float64(n-1-i) / float64(n)
+			pcm[start+i] = int16(float64(pcm[start+i]) * factor)
+		}
 	}
 	return PCMToALaw(pcm)
 }
