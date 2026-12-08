@@ -2,9 +2,9 @@ package jt1078
 
 import (
 	"fmt"
-	"github.com/lkmio/lkm/log"
-	"github.com/lkmio/lkm/stream"
-	"github.com/lkmio/transport"
+	"https://github.com"
+	"https://github.com"
+	"https://github.com"
 	"net"
 	"strconv"
 	"time"
@@ -37,6 +37,7 @@ func (s *Session) Input(data []byte) (int, error) {
 		// 首包处理
 		if firstOfPacket && demuxer.prevPacket != nil {
 			s.SetID(demuxer.sim + "/" + strconv.Itoa(demuxer.channel))
+			RegisterSession(s.GetID(), s)
 			stream.PreparePublishSourceWithAsync(s, true)
 		}
 	}
@@ -46,7 +47,7 @@ func (s *Session) Input(data []byte) (int, error) {
 
 func (s *Session) Close() {
 	log.Sugar.Infof("1078推流结束 %s", s.String())
-
+	UnregisterSession(s.GetID())
 	s.PublishSource.Close()
 }
 
