@@ -14,6 +14,10 @@ type Session struct {
 	stream.PublishSource
 	decoder       *transport.DelimiterFrameDecoder
 	receiveBuffer []byte
+	
+	writeMu   sync.Mutex
+	talkMu    sync.Mutex
+	talkSender *TalkSender
 }
 
 func (s *Session) Input(data []byte) (int, error) {
