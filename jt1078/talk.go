@@ -36,7 +36,7 @@ type TalkSender struct {
 	session *Session
 	seq     uint32
 	enc     imaEnc
-	writeMu sync.Mutex
+	
 }
 
 func NewTalkSender(s *Session) *TalkSender {
@@ -182,8 +182,8 @@ func (t *TalkSender) SendAudio(raw []byte, inputFormat string, targetCodec strin
 
 	copy(pkt[offset:], payload)
 
-	t.writeMu.Lock()
-	defer t.writeMu.Unlock()
+t.session.writeMu.Lock()
+defer t.session.writeMu.Unlock()	
 	_, err := t.session.Conn.Write(pkt)
 	return err
 }
