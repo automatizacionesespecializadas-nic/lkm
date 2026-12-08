@@ -1,13 +1,13 @@
 package jt1078
 
 import (
-	"fmt"
-	"https://github.com"
-	"https://github.com"
-	"https://github.com"
-	"net"
-	"strconv"
-	"time"
+    "fmt"
+    "github.com/lkmio/avformat"
+    "github.com/lkmio/lkm/stream"
+    "github.com/lkmio/transport"
+    "net"
+    "strconv"
+    "time"
 )
 
 type Session struct {
