@@ -4,7 +4,7 @@ import (
     "fmt"
     "github.com/lkmio/lkm/stream"
     "github.com/lkmio/transport"
-    "log"
+    "go.uber.org/zap"
     "net"
     "strconv"
     "time"
@@ -46,7 +46,7 @@ func (s *Session) Input(data []byte) (int, error) {
 }
 
 func (s *Session) Close() {
-	log.Sugar.Infof("1078推流结束 %s", s.String())
+	zap.S().Infof("1078推流结束 %s", s.String())
 	UnregisterSession(s.GetID())
 	s.PublishSource.Close()
 }
