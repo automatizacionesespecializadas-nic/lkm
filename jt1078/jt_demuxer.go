@@ -1,9 +1,10 @@
 package jt1078
 
 import (
-	"https://github.com"
-	"https://github.com"
+	"github.com/lkmio/avformat"
+	"github.com/lkmio/avformat/utils"
 )
+
 
 
 type Demuxer struct {
