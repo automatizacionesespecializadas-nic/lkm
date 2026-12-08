@@ -56,7 +56,12 @@ func (s *jtServer) Start(addr net.Addr) error {
 }
 
 func (s *jtServer) Close() {
-	panic("implement me")
+    if s.tcp == nil {
+        return
+    }
+
+    s.tcp.Close()
+    s.tcp = nil
 }
 
 func NewServer(version int) Server {
