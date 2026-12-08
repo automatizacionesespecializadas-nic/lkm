@@ -139,10 +139,10 @@ func (t *TalkSender) SendAudio(raw []byte, inputFormat string, targetCodec strin
 
 	is2019 := demuxer.version == 2019
 	simLen := 6
-	hdrLen := 22
+	hdrLen := 26
 	if is2019 {
 		simLen = 10
-		hdrLen = 26
+		hdrLen = 30
 	}
 
 	pkt := make([]byte, hdrLen+len(payload))
