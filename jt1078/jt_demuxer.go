@@ -1,17 +1,18 @@
 package jt1078
 
 import (
-	"github.com/lkmio/avformat"
-	"github.com/lkmio/avformat/utils"
+	"https://github.com"
+	"https://github.com"
 )
 
 type Demuxer struct {
 	avformat.BaseDemuxer
-	prevPacket *Packet
-	sim        string
-	channel    int
-	lastError  string
-	version    int
+	prevPacket   *Packet
+	sim          string
+	channel      int
+	lastError    string
+	version      int
+	adpcmDecoder *ADPCMADecoder
 }
 
 func (d *Demuxer) ProcessPrevPacket() error {
@@ -20,20 +21,29 @@ func (d *Demuxer) ProcessPrevPacket() error {
 	bytes, err := d.BaseDemuxer.DataPipeline.Fetch(index)
 	if err != nil {
 		return err
-	} else /*if d.prevPacket.packetType > AudioFrameMark {
-		// 透传数据, 丢弃
-		d.DataPipeline.DiscardBackPacket(index)
-		return nil
-	} else*/if err, codec = PT2CodecID(d.prevPacket.pt); err != nil {
-		d.BaseDemuxer.DataPipeline.DiscardBackPacket(index)
-		return err
 	}
 
-	if d.prevPacket.packetType == AudioFrameMark {
-		d.OnAudioPacket(index, codec, bytes, int64(d.prevPacket.ts))
-	} else if d.prevPacket.packetType < AudioFrameMark {
-		// 视频帧
-		d.OnVideoPacket(index, codec, bytes, avformat.IsKeyFrame(codec, bytes), int64(d.prevPacket.ts), int64(d.prevPacket.ts), avformat.PacketTypeAnnexB)
+	if d.prevPacket.packetType == AudioFrameMark && d.prevPacket.pt == PTAudioADPCMA {
+		if d.adpcmDecoder == nil {
+			d.adpcmDecoder = NewADPCMADecoder(DefaultADPCMALayout)
+		}
+		g711Bytes := d.adpcmDecoder.ADPCMAFrameToG711A(bytes)
+		if len(g711Bytes) == 0 {
+			d.BaseDemuxer.DataPipeline.DiscardBackPacket(index)
+			return nil
+		}
+		d.OnAudioPacket(index, utils.AVCodecIdPCMALAW, g711Bytes, int64(d.prevPacket.ts))
+	} else {
+		if err, codec = PT2CodecID(d.prevPacket.pt); err != nil {
+			d.BaseDemuxer.DataPipeline.DiscardBackPacket(index)
+			return err
+		}
+
+		if d.prevPacket.packetType == AudioFrameMark {
+			d.OnAudioPacket(index, codec, bytes, int64(d.prevPacket.ts))
+		} else if d.prevPacket.packetType < AudioFrameMark {
+			d.OnVideoPacket(index, codec, bytes, avformat.IsKeyFrame(codec, bytes), int64(d.prevPacket.ts), int64(d.prevPacket.ts), avformat.PacketTypeAnnexB)
+		}
 	}
 
 	if !d.Completed && d.Tracks.Size() > 1 {
