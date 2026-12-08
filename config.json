@@ -3,7 +3,7 @@
   "probe_timeout": 2000,
   "mw_latency": 350,
   "listen_ip" : "0.0.0.0",
-  "public_ip": "192.168.2.148",
+  "public_ip": "lkm-prod.up.railway.app",
   "idle_timeout": 60,
   "receive_timeout":60,
   "debug": false,
