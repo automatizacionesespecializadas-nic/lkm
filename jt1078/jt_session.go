@@ -6,6 +6,7 @@ import (
     "github.com/lkmio/transport"
     "go.uber.org/zap"
     "net"
+	"sync"
     "strconv"
     "time"
 )
@@ -18,6 +19,17 @@ type Session struct {
 	writeMu   sync.Mutex
 	talkMu    sync.Mutex
 	talkSender *TalkSender
+}
+
+func (s *Session) GetTalkSender() *TalkSender {
+    s.talkMu.Lock()
+    defer s.talkMu.Unlock()
+
+    if s.talkSender == nil {
+        s.talkSender = NewTalkSender(s)
+    }
+
+    return s.talkSender
 }
 
 func (s *Session) Input(data []byte) (int, error) {
