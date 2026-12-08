@@ -137,7 +137,7 @@ func startApiServer(addr string) {
 		apiServer.router.HandleFunc("/api/v1/gb28181/answer/set", withJsonParams(apiServer.OnGBSourceConnect, &SourceSDP{}))  // 设置应答sdp, 如果是active模式拉流, 设置对方的地址. 下载文件设置文件大小
 		apiServer.router.HandleFunc("/api/v1/gb28181/speed/set", withJsonParams(apiServer.OnGBSpeedSet, &SourceSDP{}))
 	}
-
+    apiServer.router.HandleFunc("/ws/v1/jt1078/talk", apiServer.OnJT1078Talk)                                            // Audio bidireccional para cámaras JT1078
 	apiServer.router.HandleFunc("/api/v1/gc/force", func(writer http.ResponseWriter, request *http.Request) {
 		runtime.GC()
 	})
