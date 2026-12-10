@@ -777,7 +777,7 @@ func (api *ApiServer) OnJT1078Talk(w http.ResponseWriter, r *http.Request) {
 	sessionID := sim + "/" + strconv.Itoa(channelNumber)
 	session := jt1078.GetSession(sessionID)
 	if session == nil {
-		log.Sugar().Warnf("Talkback rechazado: no hay sesion JT1078. source=%q session_id=%q remote=%s", sourceID, sessionID, r.RemoteAddr)
+		log.Sugar.Warnf("Talkback rechazado: no hay sesion JT1078. source=%q session_id=%q remote=%s", sourceID, sessionID, r.RemoteAddr)
 		http.Error(w, "No existe una sesion JT1078 activa para source="+sessionID, http.StatusNotFound)
 		return
 	}
@@ -790,21 +790,21 @@ func (api *ApiServer) OnJT1078Talk(w http.ResponseWriter, r *http.Request) {
 
 	conn, err := api.upgrader.Upgrade(w, r, nil)
 	if err != nil {
-		log.Sugar().Errorf("Error iniciando WebSocket de audio source=%s: %v", sessionID, err)
+		log.Sugar.Errorf("Error iniciando WebSocket de audio source=%s: %v", sessionID, err)
 		return
 	}
 	defer conn.Close()
 	conn.SetReadLimit(64 * 1024)
 
-	log.Sugar().Infof("Audio bidireccional conectado: source=%s", sessionID)
-	defer log.Sugar().Infof("Audio bidireccional desconectado: source=%s", sessionID)
+	log.Sugar.Infof("Audio bidireccional conectado: source=%s", sessionID)
+	defer log.Sugar.Infof("Audio bidireccional desconectado: source=%s", sessionID)
 
 	// El frontend actual transmite PCM16 LE; TalkSender lo convierte a G.711 A-law.
 	for {
 		messageType, audioData, err := conn.ReadMessage()
 		if err != nil {
 			if websocket.IsUnexpectedCloseError(err, websocket.CloseGoingAway, websocket.CloseAbnormalClosure) {
-				log.Sugar().Warnf("WebSocket talkback cerrado source=%s: %v", sessionID, err)
+				log.Sugar.Warnf("WebSocket talkback cerrado source=%s: %v", sessionID, err)
 			}
 			break
 		}
@@ -812,7 +812,7 @@ func (api *ApiServer) OnJT1078Talk(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		if err := sender.SendAudio(audioData, "pcm", "g711a"); err != nil {
-			log.Sugar().Errorf("Error enviando audio a source=%s: %v", sessionID, err)
+			log.Sugar.Errorf("Error enviando audio a source=%s: %v", sessionID, err)
 			break
 		}
 	}
