@@ -753,15 +753,16 @@ func (api *ApiServer) OnJT1078Talk(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	sim := parts[0]
+	sim := strings.ToLower(parts[0])
 	for _, c := range sim {
-		if c < '0' || c > '9' {
-			http.Error(w, "SIM invalido: solo se permiten digitos", http.StatusBadRequest)
+		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) {
+			http.Error(w, "SIM invalido: debe ser hexadecimal", http.StatusBadRequest)
 			return
 		}
 	}
-	// JT1078-2016 usa hasta 12 digitos y JT1078-2019 hasta 20.
-	// El parser de LKM elimina ceros iniciales; no alteramos el valor recibido.
+	// LKM construye simNumber en hexadecimal (ver jt1078/jt_packet.go).
+	// JT1078-2016 ocupa hasta 12 caracteres hex y JT1078-2019 hasta 20.
+	// No truncamos ni rellenamos el identificador recibido.
 	if len(sim) > 20 {
 		http.Error(w, "SIM demasiado largo", http.StatusBadRequest)
 		return
