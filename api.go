@@ -727,79 +727,92 @@ func (api *ApiServer) OnRecordStop(w http.ResponseWriter, req *http.Request) {
 	}
 }
 
-// OnJT1078Talk maneja provisionalmente el endpoint WebSocket de audio JT1078.
-// La autenticación y el envío de audio se implementarán en el siguiente paso.
-
+// OnJT1078Talk recibe audio del navegador y lo reenvia por la sesion JT1078 activa.
+// Acepta el identificador de flujo que ya utiliza el frontend: source=SIM/CANAL.
+// No se debe truncar ni completar artificialmente el SIM: la sesion se busca con su ID real.
 func (api *ApiServer) OnJT1078Talk(w http.ResponseWriter, r *http.Request) {
-    terminalID := strings.TrimSpace(r.URL.Query().Get("terminal_id"))
-    channel := strings.TrimSpace(r.URL.Query().Get("channel"))
+	sourceID := strings.TrimSpace(r.URL.Query().Get("source"))
+	terminalID := strings.TrimSpace(r.URL.Query().Get("terminal_id"))
+	channel := strings.TrimSpace(r.URL.Query().Get("channel"))
 
-    if len(terminalID) != 12 {
-        http.Error(w, "terminal_id debe tener 12 digitos", http.StatusBadRequest)
-        return
-    }
+	// Compatibilidad: si no llega source, construirlo desde terminal_id y channel.
+	if sourceID == "" {
+		if terminalID == "" {
+			http.Error(w, "se requiere source o terminal_id", http.StatusBadRequest)
+			return
+		}
+		if channel == "" {
+			channel = "1"
+		}
+		sourceID = terminalID + "/" + channel
+	}
 
-    for _, c := range terminalID {
-        if c < '0' || c > '9' {
-            http.Error(w, "terminal_id invalido", http.StatusBadRequest)
-            return
-        }
-    }
+	parts := strings.Split(sourceID, "/")
+	if len(parts) != 2 || parts[0] == "" || parts[1] == "" {
+		http.Error(w, "source debe tener formato SIM/CANAL", http.StatusBadRequest)
+		return
+	}
 
-    if channel == "" {
-        channel = "1"
-    }
+	sim := parts[0]
+	for _, c := range sim {
+		if c < '0' || c > '9' {
+			http.Error(w, "SIM invalido: solo se permiten digitos", http.StatusBadRequest)
+			return
+		}
+	}
+	// JT1078-2016 usa hasta 12 digitos y JT1078-2019 hasta 20.
+	// El parser de LKM elimina ceros iniciales; no alteramos el valor recibido.
+	if len(sim) > 20 {
+		http.Error(w, "SIM demasiado largo", http.StatusBadRequest)
+		return
+	}
 
-    channelNumber, err := strconv.Atoi(channel)
-    if err != nil || channelNumber < 1 || channelNumber > 255 {
-        http.Error(w, "channel invalido", http.StatusBadRequest)
-        return
-    }
+	channelNumber, err := strconv.Atoi(parts[1])
+	if err != nil || channelNumber < 1 || channelNumber > 255 {
+		http.Error(w, "channel invalido", http.StatusBadRequest)
+		return
+	}
+	// La clave de sesion es exactamente SIM/CANAL, como la registra jt_session.go.
+	sessionID := sim + "/" + strconv.Itoa(channelNumber)
+	session := jt1078.GetSession(sessionID)
+	if session == nil {
+		log.Sugar().Warnf("Talkback rechazado: no hay sesion JT1078. source=%q session_id=%q remote=%s", sourceID, sessionID, r.RemoteAddr)
+		http.Error(w, "No existe una sesion JT1078 activa para source="+sessionID, http.StatusNotFound)
+		return
+	}
 
-    sessionID := terminalID + "/" + strconv.Itoa(channelNumber)
-    session := jt1078.GetSession(sessionID)
+	sender := session.GetTalkSender()
+	if sender == nil {
+		http.Error(w, "No se pudo inicializar el transmisor de audio", http.StatusInternalServerError)
+		return
+	}
 
-    if session == nil {
-        http.Error(w, "No existe una sesion JT1078 activa para esta camara", http.StatusNotFound)
-        return
-    }
+	conn, err := api.upgrader.Upgrade(w, r, nil)
+	if err != nil {
+		log.Sugar().Errorf("Error iniciando WebSocket de audio source=%s: %v", sessionID, err)
+		return
+	}
+	defer conn.Close()
+	conn.SetReadLimit(64 * 1024)
 
-    sender := session.GetTalkSender()
-    if sender == nil {
-        http.Error(w, "No se pudo inicializar el transmisor de audio", http.StatusInternalServerError)
-        return
-    }
+	log.Sugar().Infof("Audio bidireccional conectado: source=%s", sessionID)
+	defer log.Sugar().Infof("Audio bidireccional desconectado: source=%s", sessionID)
 
-    conn, err := api.upgrader.Upgrade(w, r, nil)
-    if err != nil {
-        log.Sugar().Errorf("Error iniciando WebSocket de audio: %v", err)
-        return
-    }
-    defer conn.Close()
-
-    conn.SetReadLimit(64 * 1024)
-
-    log.Sugar().Infof("Audio bidireccional conectado: terminal=%s canal=%d", terminalID, channelNumber)
-
-    defer log.Sugar().Infof("Audio bidireccional desconectado: terminal=%s canal=%d", terminalID, channelNumber)
-
-    for {
-        messageType, audioData, err := conn.ReadMessage()
-        if err != nil {
-            break
-        }
-
-        if messageType != websocket.BinaryMessage {
-            continue
-        }
-
-        if len(audioData) == 0 {
-            continue
-        }
-
-        if err := sender.SendAudio(audioData, "pcm", "g711a"); err != nil {
-            log.Sugar().Errorf("Error enviando audio a terminal %s: %v", terminalID, err)
-            break
-        }
-    }
+	// El frontend actual transmite PCM16 LE; TalkSender lo convierte a G.711 A-law.
+	for {
+		messageType, audioData, err := conn.ReadMessage()
+		if err != nil {
+			if websocket.IsUnexpectedCloseError(err, websocket.CloseGoingAway, websocket.CloseAbnormalClosure) {
+				log.Sugar().Warnf("WebSocket talkback cerrado source=%s: %v", sessionID, err)
+			}
+			break
+		}
+		if messageType != websocket.BinaryMessage || len(audioData) == 0 {
+			continue
+		}
+		if err := sender.SendAudio(audioData, "pcm", "g711a"); err != nil {
+			log.Sugar().Errorf("Error enviando audio a source=%s: %v", sessionID, err)
+			break
+		}
+	}
 }
