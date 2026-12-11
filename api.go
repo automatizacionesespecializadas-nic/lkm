@@ -799,21 +799,43 @@ func (api *ApiServer) OnJT1078Talk(w http.ResponseWriter, r *http.Request) {
 	log.Sugar.Infof("Audio bidireccional conectado: source=%s", sessionID)
 	defer log.Sugar.Infof("Audio bidireccional desconectado: source=%s", sessionID)
 
+	// Contadores de diagnóstico: separan recepción WebSocket de escritura JT1078.
+	var receivedBlocks uint64
+	var receivedBytes uint64
+	var sentBlocks uint64
+
 	// El frontend actual transmite PCM16 LE; TalkSender lo convierte a G.711 A-law.
 	for {
 		messageType, audioData, err := conn.ReadMessage()
 		if err != nil {
+			log.Sugar.Infof("Talkback WebSocket terminó source=%s bloques_recibidos=%d bytes_recibidos=%d bloques_enviados=%d err=%v",
+				sessionID, receivedBlocks, receivedBytes, sentBlocks, err)
 			if websocket.IsUnexpectedCloseError(err, websocket.CloseGoingAway, websocket.CloseAbnormalClosure) {
 				log.Sugar.Warnf("WebSocket talkback cerrado source=%s: %v", sessionID, err)
 			}
 			break
 		}
 		if messageType != websocket.BinaryMessage || len(audioData) == 0 {
+			log.Sugar.Warnf("Talkback mensaje ignorado source=%s tipo=%d bytes=%d", sessionID, messageType, len(audioData))
 			continue
 		}
+
+		receivedBlocks++
+		receivedBytes += uint64(len(audioData))
+		if receivedBlocks == 1 || receivedBlocks%50 == 0 {
+			log.Sugar.Infof("Talkback PCM recibido source=%s bloque=%d bytes_bloque=%d bytes_acumulados=%d",
+				sessionID, receivedBlocks, len(audioData), receivedBytes)
+		}
+
 		if err := sender.SendAudio(audioData, "pcm", "g711a"); err != nil {
-			log.Sugar.Errorf("Error enviando audio a source=%s: %v", sessionID, err)
+			log.Sugar.Errorf("Error enviando audio a source=%s bloque=%d bytes=%d: %v",
+				sessionID, receivedBlocks, len(audioData), err)
 			break
+		}
+		sentBlocks++
+		if sentBlocks == 1 || sentBlocks%50 == 0 {
+			log.Sugar.Infof("Talkback bloque procesado source=%s bloques_enviados=%d bytes_recibidos=%d",
+				sessionID, sentBlocks, receivedBytes)
 		}
 	}
 }
