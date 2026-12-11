@@ -33,15 +33,16 @@ func GetSession(id string) *Session {
 
 // TalkSender empaqueta y envia audio de retorno (Servidor -> Camara) por el socket TCP de JT/T 1078.
 type TalkSender struct {
-	session *Session
-	seq     uint32
-	enc     imaEnc
-	
+	session   *Session
+	seq       uint32
+	enc       imaEnc
+	startedAt time.Time
 }
 
 func NewTalkSender(s *Session) *TalkSender {
 	return &TalkSender{
-		session: s,
+		session:   s,
+		startedAt: time.Now(),
 	}
 }
 
@@ -157,7 +158,8 @@ func (t *TalkSender) SendAudio(raw []byte, inputFormat string, targetCodec strin
 	// Byte 5: M=1 (bit 7) | PT (bits 0..6)
 	pkt[5] = 0x80 | (pt & 0x7F)
 
-	seq := uint16(atomic.AddUint32(&t.seq, 1))
+	// JT/T 1078 inicia la secuencia RTP en 0 y aumenta por paquete.
+	seq := uint16(atomic.AddUint32(&t.seq, 1) - 1)
 	binary.BigEndian.PutUint16(pkt[6:8], seq)
 
 	simBytes := simToBCD(demuxer.sim, simLen)
@@ -171,8 +173,9 @@ func (t *TalkSender) SendAudio(raw []byte, inputFormat string, targetCodec strin
 	pkt[offset] = AudioFrameMark << 4
 	offset++
 
-	// Timestamp en ms (8 bytes)
-	ts := uint64(time.Now().UnixMilli())
+	// Timestamp relativo en milisegundos desde el inicio del TalkSender.
+	// JT/T 1078 define este campo como tiempo relativo de la trama, no epoch Unix.
+	ts := uint64(time.Since(t.startedAt).Milliseconds())
 	binary.BigEndian.PutUint64(pkt[offset:offset+8], ts)
 	offset += 8
 
