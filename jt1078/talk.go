@@ -8,6 +8,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"go.uber.org/zap"
 )
 
 var activeSessions sync.Map
@@ -36,7 +38,8 @@ type TalkSender struct {
 	session   *Session
 	seq       uint32
 	enc       imaEnc
-	startedAt time.Time
+	startedAt   time.Time
+	sentPackets uint64
 }
 
 func NewTalkSender(s *Session) *TalkSender {
@@ -186,9 +189,24 @@ func (t *TalkSender) SendAudio(raw []byte, inputFormat string, targetCodec strin
 	copy(pkt[offset:], payload)
 
 t.session.writeMu.Lock()
-defer t.session.writeMu.Unlock()	
-	_, err := t.session.Conn.Write(pkt)
-	return err
+defer t.session.writeMu.Unlock()
+
+	written, err := t.session.Conn.Write(pkt)
+	if err != nil {
+		return fmt.Errorf("JT1078 write failed: %w", err)
+	}
+	if written != len(pkt) {
+		return fmt.Errorf("JT1078 short write: %d of %d bytes", written, len(pkt))
+	}
+
+	count := atomic.AddUint64(&t.sentPackets, 1)
+	if count == 1 || count%50 == 0 {
+		zap.S().Infof(
+			"JT1078 talkback packet sent source=%s packet=%d codec=%s pt=%d seq=%d payload_bytes=%d packet_bytes=%d timestamp_ms=%d",
+			t.session.GetID(), count, strings.ToLower(targetCodec), pt, seq, len(payload), written, ts,
+		)
+	}
+	return nil
 }
 
 func aLawToLinear(a byte) int {
