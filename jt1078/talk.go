@@ -102,13 +102,26 @@ func bytesToPCM16LE(b []byte) []int16 {
 // inputFormat: "pcm" (PCM16 LE 8kHz mono) o "pcma" (G.711 A-law crudo).
 // targetCodec: "pcma" (PT=6, recomendado por defecto) o "adpcma" (PT=26 con cabecera Hisilicon).
 func (t *TalkSender) SendAudio(raw []byte, inputFormat string, targetCodec string) error {
-	if t.session == nil || t.session.Conn == nil {
+	if t.session == nil {
 		return fmt.Errorf("sesion jt1078 no disponible")
 	}
 
-	demuxer, ok := t.session.TransDemuxer.(*Demuxer)
+	// El WebSocket de talkback puede abrirse antes de que el DVR termine
+	// de crear la nueva conexión JT1078 solicitada por 0x9101. No debemos
+	// quedar anclados a la sesión que existía al abrir el WebSocket:
+	// resolver la sesión activa por SIM/canal en CADA bloque de audio.
+	sessionID := t.session.GetID()
+	session := GetSession(sessionID)
+	if session == nil {
+		return fmt.Errorf("no hay sesion JT1078 activa para talkback source=%s", sessionID)
+	}
+	if session.Conn == nil {
+		return fmt.Errorf("conexion TCP JT1078 no disponible source=%s", sessionID)
+	}
+
+	demuxer, ok := session.TransDemuxer.(*Demuxer)
 	if !ok || demuxer == nil {
-		return fmt.Errorf("demuxer jt1078 invalido")
+		return fmt.Errorf("demuxer jt1078 invalido source=%s", sessionID)
 	}
 
 	var pt byte
@@ -140,7 +153,7 @@ func (t *TalkSender) SendAudio(raw []byte, inputFormat string, targetCodec strin
 	// Un bloque vacío no es una transmisión exitosa: dejar evidencia explícita.
 	if len(payload) == 0 {
 		lkmLog.Sugar.Warnf("JT1078 talkback payload vacío source=%s input_bytes=%d input_format=%s target_codec=%s pcm_samples=%d",
-			t.session.GetID(), len(raw), strings.ToLower(inputFormat), strings.ToLower(targetCodec), len(raw)/2)
+			session.GetID(), len(raw), strings.ToLower(inputFormat), strings.ToLower(targetCodec), len(raw)/2)
 		return nil
 	}
 
@@ -191,27 +204,27 @@ func (t *TalkSender) SendAudio(raw []byte, inputFormat string, targetCodec strin
 
 	copy(pkt[offset:], payload)
 
-t.session.writeMu.Lock()
-defer t.session.writeMu.Unlock()
+session.writeMu.Lock()
+defer session.writeMu.Unlock()
 
 	// Registrar el socket real y el tamaño del paquete antes de escribir.
 	count := atomic.LoadUint64(&t.sentPackets) + 1
 	if count == 1 || count%50 == 0 {
 		remote := "unknown"
 		local := "unknown"
-		if t.session.Conn.RemoteAddr() != nil { remote = t.session.Conn.RemoteAddr().String() }
-		if t.session.Conn.LocalAddr() != nil { local = t.session.Conn.LocalAddr().String() }
+		if session.Conn.RemoteAddr() != nil { remote = session.Conn.RemoteAddr().String() }
+		if session.Conn.LocalAddr() != nil { local = session.Conn.LocalAddr().String() }
 		lkmLog.Sugar.Infof("JT1078 talkback write attempt source=%s remote=%s local=%s version=%d sim=%s channel=%d input_bytes=%d input_format=%s pcm_samples=%d codec=%s pt=%d payload_bytes=%d packet_bytes=%d seq=%d timestamp_ms=%d",
-			t.session.GetID(), remote, local, demuxer.version, demuxer.sim, demuxer.channel, len(raw), strings.ToLower(inputFormat), len(raw)/2, strings.ToLower(targetCodec), pt, len(payload), len(pkt), seq, ts)
+			session.GetID(), remote, local, demuxer.version, demuxer.sim, demuxer.channel, len(raw), strings.ToLower(inputFormat), len(raw)/2, strings.ToLower(targetCodec), pt, len(payload), len(pkt), seq, ts)
 	}
 
-	written, err := t.session.Conn.Write(pkt)
+	written, err := session.Conn.Write(pkt)
 	if err != nil {
-		lkmLog.Sugar.Errorf("JT1078 talkback TCP write failed source=%s packet=%d remote=%v payload_bytes=%d packet_bytes=%d err=%v", t.session.GetID(), count, t.session.Conn.RemoteAddr(), len(payload), len(pkt), err)
+		lkmLog.Sugar.Errorf("JT1078 talkback TCP write failed source=%s packet=%d remote=%v payload_bytes=%d packet_bytes=%d err=%v", session.GetID(), count, session.Conn.RemoteAddr(), len(payload), len(pkt), err)
 		return fmt.Errorf("JT1078 write failed: %w", err)
 	}
 	if written != len(pkt) {
-		lkmLog.Sugar.Errorf("JT1078 talkback TCP short write source=%s packet=%d written=%d expected=%d remote=%v", t.session.GetID(), count, written, len(pkt), t.session.Conn.RemoteAddr())
+		lkmLog.Sugar.Errorf("JT1078 talkback TCP short write source=%s packet=%d written=%d expected=%d remote=%v", session.GetID(), count, written, len(pkt), session.Conn.RemoteAddr())
 		return fmt.Errorf("JT1078 short write: %d of %d bytes", written, len(pkt))
 	}
 
@@ -219,7 +232,7 @@ defer t.session.writeMu.Unlock()
 	if count == 1 || count%50 == 0 {
 		lkmLog.Sugar.Infof(
 			"JT1078 talkback packet sent source=%s packet=%d remote=%s codec=%s pt=%d seq=%d payload_bytes=%d packet_bytes=%d timestamp_ms=%d",
-			t.session.GetID(), count, t.session.Conn.RemoteAddr(), strings.ToLower(targetCodec), pt, seq, len(payload), written, ts,
+			session.GetID(), count, session.Conn.RemoteAddr(), strings.ToLower(targetCodec), pt, seq, len(payload), written, ts,
 		)
 	}
 	return nil
