@@ -851,7 +851,7 @@ func (api *ApiServer) OnJT1078Talk(w http.ResponseWriter, r *http.Request) {
 				sessionID, receivedBlocks, len(audioData), receivedBytes, samples, peak, rms, silentPct)
 		}
 
-		if err := sender.SendAudio(audioData, "pcm", "adpcma"); err != nil {
+		if err := sender.SendAudio(audioData, "pcm", "g711a"); err != nil {
 			log.Sugar.Errorf("Error enviando audio a source=%s bloque=%d bytes=%d: %v",
 				sessionID, receivedBlocks, len(audioData), err)
 			break
