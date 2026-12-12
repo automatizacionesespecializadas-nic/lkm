@@ -416,11 +416,13 @@ func (api *ApiServer) OnSourceList(w http.ResponseWriter, r *http.Request) {
 	type SourceDetails struct {
 		ID        string    `json:"id"`
 		Protocol  string    `json:"protocol"`
-		Time      time.Time `json:"time"`
-		SinkCount int       `json:"sink_count"`
-		Bitrate   string    `json:"bitrate"`
-		Tracks    []string  `json:"tracks"`
-		Urls      []string  `json:"urls"`
+		Time           time.Time `json:"time"`
+		LastPacketTime time.Time `json:"last_packet_time"`
+		SessionID      string    `json:"session_id"`
+		SinkCount      int       `json:"sink_count"`
+		Bitrate        string    `json:"bitrate"`
+		Tracks         []string  `json:"tracks"`
+		Urls           []string  `json:"urls"`
 	}
 
 	var details []SourceDetails
@@ -434,11 +436,13 @@ func (api *ApiServer) OnSourceList(w http.ResponseWriter, r *http.Request) {
 		details = append(details, SourceDetails{
 			ID:        source.GetID(),
 			Protocol:  source.GetType().String(),
-			Time:      source.CreateTime(),
-			SinkCount: source.GetTransStreamPublisher().SinkCount(),
-			Bitrate:   strconv.Itoa(source.GetBitrateStatistics().PreviousSecond()/1024) + "KBS",
-			Tracks:    codecs,
-			Urls:      stream.GetStreamPlayUrls(source.GetID()),
+			Time:           source.CreateTime(),
+			LastPacketTime: source.LastPacketTime(),
+			SessionID:      source.GetSessionID(),
+			SinkCount:      source.GetTransStreamPublisher().SinkCount(),
+			Bitrate:        strconv.Itoa(source.GetBitrateStatistics().PreviousSecond()/1024) + "KBS",
+			Tracks:         codecs,
+			Urls:           stream.GetStreamPlayUrls(source.GetID()),
 		})
 	}
 
