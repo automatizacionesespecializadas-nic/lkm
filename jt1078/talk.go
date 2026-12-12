@@ -35,11 +35,13 @@ func GetSession(id string) *Session {
 
 // TalkSender empaqueta y envia audio de retorno (Servidor -> Camara) por el socket TCP de JT/T 1078.
 type TalkSender struct {
-	session   *Session
-	seq       uint32
-	enc       imaEnc
+	session     *Session
+	seq         uint32
+	enc         imaEnc
 	startedAt   time.Time
 	sentPackets uint64
+	pcmMu       sync.Mutex
+	pcmBuffer   []int16
 }
 
 func NewTalkSender(s *Session) *TalkSender {
@@ -71,8 +73,15 @@ func (t *TalkSender) pcmToADPCMAHisilicon(pcm []int16) []byte {
 	}
 	t.enc.pred = int(pcm[0])
 	// Cuerpo: 4 bytes estado IMA (pred int16 LE, index uint8, 0x00) + nibbles empaquetados
-	bodyLen := 4 + (len(pcm) / 2)
-	// Cabecera Hisilicon: 0x00, 0x01, len_en_palabras_16bit, 0x00
+	// Un frame de 320 muestras (40 ms a 8 kHz) ocupa 4 bytes
+	// de estado IMA + 160 bytes de nibbles. La última media muestra
+	// queda rellenada con cero cuando el número de nibbles es impar.
+	const frameSamples = 320
+	if len(pcm) != frameSamples {
+		return nil
+	}
+	bodyLen := 4 + (frameSamples / 2)
+	// Cabecera Hisilicon: 0x00, 0x01, longitud del cuerpo en palabras de 16 bits, 0x00.
 	wordLen := byte(bodyLen / 2)
 	out := make([]byte, 4, 4+bodyLen)
 	out[0] = 0x00
@@ -81,9 +90,12 @@ func (t *TalkSender) pcmToADPCMAHisilicon(pcm []int16) []byte {
 	out[3] = 0x00
 
 	out = append(out, byte(uint16(pcm[0])), byte(uint16(pcm[0])>>8), byte(t.enc.index), 0x00)
-	for i := 1; i+1 < len(pcm); i += 2 {
+	for i := 1; i < len(pcm); i += 2 {
 		lo := t.enc.nibble(int(pcm[i]))
-		hi := t.enc.nibble(int(pcm[i+1]))
+		var hi byte
+		if i+1 < len(pcm) {
+			hi = t.enc.nibble(int(pcm[i+1]))
+		}
 		out = append(out, lo|(hi<<4))
 	}
 	return out
@@ -106,10 +118,6 @@ func (t *TalkSender) SendAudio(raw []byte, inputFormat string, targetCodec strin
 		return fmt.Errorf("sesion jt1078 no disponible")
 	}
 
-	// El WebSocket de talkback puede abrirse antes de que el DVR termine
-	// de crear la nueva conexión JT1078 solicitada por 0x9101. No debemos
-	// quedar anclados a la sesión que existía al abrir el WebSocket:
-	// resolver la sesión activa por SIM/canal en CADA bloque de audio.
 	sessionID := t.session.GetID()
 	session := GetSession(sessionID)
 	if session == nil {
@@ -118,18 +126,21 @@ func (t *TalkSender) SendAudio(raw []byte, inputFormat string, targetCodec strin
 	if session.Conn == nil {
 		return fmt.Errorf("conexion TCP JT1078 no disponible source=%s", sessionID)
 	}
-
 	demuxer, ok := session.TransDemuxer.(*Demuxer)
 	if !ok || demuxer == nil {
 		return fmt.Errorf("demuxer jt1078 invalido source=%s", sessionID)
 	}
 
-	var pt byte
-	var payload []byte
+	codec := strings.ToLower(targetCodec)
+	type audioFrame struct {
+		pt      byte
+		payload []byte
+	}
+	var frames []audioFrame
 
-	switch strings.ToLower(targetCodec) {
+	switch codec {
 	case "adpcma", "26":
-		pt = PTAudioADPCMA
+		pt := PTAudioADPCMA
 		var pcm []int16
 		if strings.ToLower(inputFormat) == "pcma" {
 			pcm = make([]int16, len(raw))
@@ -139,103 +150,89 @@ func (t *TalkSender) SendAudio(raw []byte, inputFormat string, targetCodec strin
 		} else {
 			pcm = bytesToPCM16LE(raw)
 		}
-		payload = t.pcmToADPCMAHisilicon(pcm)
+		// El navegador entrega bloques PCM de tamaño variable. El ADPCM-A
+		// Hisilicon observado en el flujo del DVR usa tramas de 320 muestras.
+		// Acumulamos sobrantes entre mensajes y nunca enviamos tramas parciales.
+		t.pcmMu.Lock()
+		t.pcmBuffer = append(t.pcmBuffer, pcm...)
+		for len(t.pcmBuffer) >= 320 {
+			samples := append([]int16(nil), t.pcmBuffer[:320]...)
+			t.pcmBuffer = t.pcmBuffer[320:]
+			payload := t.pcmToADPCMAHisilicon(samples)
+			if len(payload) != 168 || payload[0] != 0x00 || payload[1] != 0x01 || payload[2] != 0x52 || payload[3] != 0x00 {
+				t.pcmMu.Unlock()
+				return fmt.Errorf("trama ADPCM-A Hisilicon invalida: bytes=%d header=%x", len(payload), payload[:minInt(len(payload), 4)])
+			}
+			frames = append(frames, audioFrame{pt: pt, payload: payload})
+		}
+		pendingSamples := len(t.pcmBuffer)
+		t.pcmMu.Unlock()
+		if len(frames) == 0 {
+			lkmLog.Sugar.Debugf("JT1078 talkback PCM en buffer source=%s input_bytes=%d pending_samples=%d codec=adpcma", sessionID, len(raw), pendingSamples)
+			return nil
+		}
 	default:
-		// Por defecto G.711 A-law (PT=6)
-		pt = PTAudioG711A
+		pt := PTAudioG711A
+		var payload []byte
 		if strings.ToLower(inputFormat) == "pcma" {
 			payload = raw
 		} else {
 			payload = PCMToALaw(bytesToPCM16LE(raw))
 		}
-	}
-
-	// Un bloque vacío no es una transmisión exitosa: dejar evidencia explícita.
-	if len(payload) == 0 {
-		lkmLog.Sugar.Warnf("JT1078 talkback payload vacío source=%s input_bytes=%d input_format=%s target_codec=%s pcm_samples=%d",
-			session.GetID(), len(raw), strings.ToLower(inputFormat), strings.ToLower(targetCodec), len(raw)/2)
-		return nil
+		if len(payload) == 0 {
+			return nil
+		}
+		frames = append(frames, audioFrame{pt: pt, payload: payload})
 	}
 
 	is2019 := demuxer.version == 2019
-	simLen := 6
-	hdrLen := 26
+	simLen, hdrLen := 6, 26
 	if is2019 {
-		simLen = 10
-		hdrLen = 30
+		simLen, hdrLen = 10, 30
 	}
 
-	pkt := make([]byte, hdrLen+len(payload))
-	// Cabecera magica JT/T 1078
-	pkt[0] = 0x30
-	pkt[1] = 0x31
-	pkt[2] = 0x63
-	pkt[3] = 0x64
+	for _, frame := range frames {
+		pkt := make([]byte, hdrLen+len(frame.payload))
+		copy(pkt[:4], []byte{0x30, 0x31, 0x63, 0x64})
+		pkt[4] = 0x81
+		pkt[5] = 0x80 | (frame.pt & 0x7F)
+		seq := uint16(atomic.AddUint32(&t.seq, 1) - 1)
+		binary.BigEndian.PutUint16(pkt[6:8], seq)
+		copy(pkt[8:8+simLen], simToBCD(demuxer.sim, simLen))
+		offset := 8 + simLen
+		pkt[offset] = byte(demuxer.channel)
+		offset++
+		pkt[offset] = AudioFrameMark << 4
+		offset++
+		ts := uint64(time.Since(t.startedAt).Milliseconds())
+		binary.BigEndian.PutUint64(pkt[offset:offset+8], ts)
+		offset += 8
+		binary.BigEndian.PutUint16(pkt[offset:offset+2], uint16(len(frame.payload)))
+		offset += 2
+		copy(pkt[offset:], frame.payload)
 
-	// Byte 4: V=2, P=0, X=0, CC=1 -> 0x81
-	pkt[4] = 0x81
-	// Byte 5: M=1 (bit 7) | PT (bits 0..6)
-	pkt[5] = 0x80 | (pt & 0x7F)
-
-	// JT/T 1078 inicia la secuencia RTP en 0 y aumenta por paquete.
-	seq := uint16(atomic.AddUint32(&t.seq, 1) - 1)
-	binary.BigEndian.PutUint16(pkt[6:8], seq)
-
-	simBytes := simToBCD(demuxer.sim, simLen)
-	copy(pkt[8:8+simLen], simBytes)
-
-	offset := 8 + simLen
-	// Canal logico
-	pkt[offset] = byte(demuxer.channel)
-	offset++
-	// Tipo de dato (AudioFrameMark = 0b011 << 4 = 0x30) | Sub-paquete atomico (0x00)
-	pkt[offset] = AudioFrameMark << 4
-	offset++
-
-	// Timestamp relativo en milisegundos desde el inicio del TalkSender.
-	// JT/T 1078 define este campo como tiempo relativo de la trama, no epoch Unix.
-	ts := uint64(time.Since(t.startedAt).Milliseconds())
-	binary.BigEndian.PutUint64(pkt[offset:offset+8], ts)
-	offset += 8
-
-	// Longitud del payload (2 bytes)
-	binary.BigEndian.PutUint16(pkt[offset:offset+2], uint16(len(payload)))
-	offset += 2
-
-	copy(pkt[offset:], payload)
-
-session.writeMu.Lock()
-defer session.writeMu.Unlock()
-
-	// Registrar el socket real y el tamaño del paquete antes de escribir.
-	count := atomic.LoadUint64(&t.sentPackets) + 1
-	if count == 1 || count%50 == 0 {
-		remote := "unknown"
-		local := "unknown"
-		if session.Conn.RemoteAddr() != nil { remote = session.Conn.RemoteAddr().String() }
-		if session.Conn.LocalAddr() != nil { local = session.Conn.LocalAddr().String() }
-		lkmLog.Sugar.Infof("JT1078 talkback write attempt source=%s remote=%s local=%s version=%d sim=%s channel=%d input_bytes=%d input_format=%s pcm_samples=%d codec=%s pt=%d payload_bytes=%d packet_bytes=%d seq=%d timestamp_ms=%d",
-			session.GetID(), remote, local, demuxer.version, demuxer.sim, demuxer.channel, len(raw), strings.ToLower(inputFormat), len(raw)/2, strings.ToLower(targetCodec), pt, len(payload), len(pkt), seq, ts)
-	}
-
-	written, err := session.Conn.Write(pkt)
-	if err != nil {
-		lkmLog.Sugar.Errorf("JT1078 talkback TCP write failed source=%s packet=%d remote=%v payload_bytes=%d packet_bytes=%d err=%v", session.GetID(), count, session.Conn.RemoteAddr(), len(payload), len(pkt), err)
-		return fmt.Errorf("JT1078 write failed: %w", err)
-	}
-	if written != len(pkt) {
-		lkmLog.Sugar.Errorf("JT1078 talkback TCP short write source=%s packet=%d written=%d expected=%d remote=%v", session.GetID(), count, written, len(pkt), session.Conn.RemoteAddr())
-		return fmt.Errorf("JT1078 short write: %d of %d bytes", written, len(pkt))
-	}
-
-	count = atomic.AddUint64(&t.sentPackets, 1)
-	if count == 1 || count%50 == 0 {
-		lkmLog.Sugar.Infof(
-			"JT1078 talkback packet sent source=%s packet=%d remote=%s codec=%s pt=%d seq=%d payload_bytes=%d packet_bytes=%d timestamp_ms=%d",
-			session.GetID(), count, session.Conn.RemoteAddr(), strings.ToLower(targetCodec), pt, seq, len(payload), written, ts,
-		)
+		session.writeMu.Lock()
+		written, err := session.Conn.Write(pkt)
+		session.writeMu.Unlock()
+		if err != nil {
+			lkmLog.Sugar.Errorf("JT1078 talkback TCP write failed source=%s remote=%v payload_bytes=%d packet_bytes=%d err=%v", session.GetID(), session.Conn.RemoteAddr(), len(frame.payload), len(pkt), err)
+			return fmt.Errorf("JT1078 write failed: %w", err)
+		}
+		if written != len(pkt) {
+			return fmt.Errorf("JT1078 short write: %d of %d bytes", written, len(pkt))
+		}
+		count := atomic.AddUint64(&t.sentPackets, 1)
+		if count == 1 || count%50 == 0 {
+			lkmLog.Sugar.Infof("JT1078 talkback packet sent source=%s packet=%d remote=%s codec=%s pt=%d seq=%d payload_bytes=%d packet_bytes=%d timestamp_ms=%d pcm_frame_samples=%d",
+				session.GetID(), count, session.Conn.RemoteAddr(), codec, frame.pt, seq, len(frame.payload), written, ts, 320)
+		}
 	}
 	return nil
+}
+
+func minInt(a, b int) int {
+	if a < b { return a }
+	return b
 }
 
 func aLawToLinear(a byte) int {
