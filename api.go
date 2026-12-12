@@ -809,7 +809,7 @@ func (api *ApiServer) OnJT1078Talk(w http.ResponseWriter, r *http.Request) {
 	var receivedBytes uint64
 	var sentBlocks uint64
 
-	// El frontend transmite PCM16 LE; TalkSender lo enmarca en ADPCM-A Hisilicon (PT=26).
+	// Streamax AD Plus requiere ADPCM-A Hisilicon (PT=26) para el audio de retorno. El PCM16 LE del navegador se convierte y se empaqueta en tramas de 320 muestras.
 	for {
 		messageType, audioData, err := conn.ReadMessage()
 		if err != nil {
@@ -851,7 +851,7 @@ func (api *ApiServer) OnJT1078Talk(w http.ResponseWriter, r *http.Request) {
 				sessionID, receivedBlocks, len(audioData), receivedBytes, samples, peak, rms, silentPct)
 		}
 
-		if err := sender.SendAudio(audioData, "pcm", "g711a"); err != nil {
+		if err := sender.SendAudio(audioData, "pcm", "adpcma"); err != nil {
 			log.Sugar.Errorf("Error enviando audio a source=%s bloque=%d bytes=%d: %v",
 				sessionID, receivedBlocks, len(audioData), err)
 			break
