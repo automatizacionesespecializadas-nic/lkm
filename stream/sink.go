@@ -125,6 +125,7 @@ type BaseSink struct {
 	createTime              time.Time
 	totalDataSize           atomic.Uint64
 	writtenDataSize         atomic.Uint64
+	lastDiagLog             time.Time // Solo lo utiliza doAsyncWrite para limitar logs de diagnóstico.
 	lastKeyVideoDataSegment *collections.ReferenceCounter[[]byte]
 	pendingSendQueue        *NonBlockingChannel[*collections.ReferenceCounter[[]byte]]
 
@@ -208,6 +209,16 @@ func (s *BaseSink) doAsyncWrite() {
 
 			data.Release()
 			s.writtenDataSize.Add(uint64(len(data.Get())))
+
+			// Diagnóstico pasivo de atraso por consumidor HTTP-FLV/TCP.
+			// No altera paquetes, colas ni temporización del stream.
+			pendingBytes := s.totalDataSize.Load() - s.writtenDataSize.Load()
+			queueDepth := len(s.pendingSendQueue.Channel)
+			if (pendingBytes >= 64*1024 || duration >= 250 || queueDepth >= 18) && time.Since(s.lastDiagLog) >= 2*time.Second {
+				log.Sugar.Warnf("SINK VIDEO LAG source=%s sink=%s protocol=%s pending_bytes=%d queue_depth=%d write_ms=%d total_bytes=%d written_bytes=%d",
+					s.SourceID, s.ID, s.Protocol.String(), pendingBytes, queueDepth, duration, s.totalDataSize.Load(), s.writtenDataSize.Load())
+				s.lastDiagLog = time.Now()
+			}
 
 			if (EnableFastForward || EnableCloseOnWriteTimeout) && duration > WriteTimeout {
 				// 等待发送的数据大小超过最大等待发送数据大小, 开始追帧
