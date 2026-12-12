@@ -157,9 +157,10 @@ func (s *PublishSource) Init() {
 
 func (s *PublishSource) UpdateReceiveStats(dataLen int) {
 	s.statistics.Input(dataLen)
-	if AppConfig.ReceiveTimeout > 0 {
-		s.SetLastPacketTime(time.Now())
-	}
+	// Track packet activity even when receive-timeout supervision is disabled.
+	// The JT1078 talkback resolver uses this timestamp to distinguish a
+	// still-active source from a stale source whose ID was reused by the DVR.
+	s.SetLastPacketTime(time.Now())
 }
 
 func (s *PublishSource) Input(data []byte) (int, error) {
