@@ -3,6 +3,7 @@ package jt1078
 import (
 	"github.com/lkmio/avformat"
 	"github.com/lkmio/avformat/utils"
+	"fmt"
 )
 
 type Demuxer struct {
@@ -13,6 +14,7 @@ type Demuxer struct {
 	lastError    string
 	version      int
 	adpcmDecoder *ADPCMADecoder
+	audioProbeLogged bool
 }
 
 func (d *Demuxer) ProcessPrevPacket() error {
@@ -21,6 +23,18 @@ func (d *Demuxer) ProcessPrevPacket() error {
 	bytes, err := d.BaseDemuxer.DataPipeline.Fetch(index)
 	if err != nil {
 		return err
+	}
+
+	if d.prevPacket.packetType == AudioFrameMark && !d.audioProbeLogged {
+		if d.prevPacket.pt == PTAudioADPCMA {
+			layout := ADPCMALayoutFromEnv()
+			fmt.Printf("JT1078 AUDIO PROBE source=%s/%d pt=%d codec=ADPCMA->PCMA payload=%d ts=%d layout_block_header=%t layout_high_nibble_first=%t\\n", d.sim, d.channel, d.prevPacket.pt, len(bytes), d.prevPacket.ts, layout.BlockHeader, layout.HighNibbleFirst)
+		} else if probeCodec, probeErr := PT2CodecID(d.prevPacket.pt); probeErr == nil {
+			fmt.Printf("JT1078 AUDIO PROBE source=%s/%d pt=%d codec=%s payload=%d ts=%d\\n", d.sim, d.channel, d.prevPacket.pt, probeCodec.String(), len(bytes), d.prevPacket.ts)
+		} else {
+			fmt.Printf("JT1078 AUDIO PROBE source=%s/%d pt=%d codec=UNKNOWN payload=%d ts=%d error=%v\\n", d.sim, d.channel, d.prevPacket.pt, len(bytes), d.prevPacket.ts, probeErr)
+		}
+		d.audioProbeLogged = true
 	}
 
 	if d.prevPacket.packetType == AudioFrameMark && d.prevPacket.pt == PTAudioADPCMA {
