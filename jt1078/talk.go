@@ -140,7 +140,7 @@ func (t *TalkSender) SendAudio(raw []byte, inputFormat string, targetCodec strin
 
 	switch codec {
 	case "adpcma", "26":
-		pt := PTAudioADPCMA
+		pt := byte(PTAudioADPCMA)
 		var pcm []int16
 		if strings.ToLower(inputFormat) == "pcma" {
 			pcm = make([]int16, len(raw))
@@ -172,7 +172,7 @@ func (t *TalkSender) SendAudio(raw []byte, inputFormat string, targetCodec strin
 			return nil
 		}
 	default:
-		pt := PTAudioG711A
+		pt := byte(PTAudioG711A)
 		var payload []byte
 		if strings.ToLower(inputFormat) == "pcma" {
 			payload = raw
