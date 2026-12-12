@@ -40,7 +40,7 @@ type Demuxer struct {
 	diagVideoMaxTSGap uint64
 }
 
-func (d *Demuxer) recordDiagnostics(packet *Packet, packetBytes int) {
+func (d *Demuxer) recordDiagnostics(packet *Packet) {
 	now := time.Now()
 	if d.diagWindowStart.IsZero() {
 		d.diagWindowStart = now
@@ -190,7 +190,7 @@ func (d *Demuxer) Input(data []byte) (int, error) {
 		d.sim = packet.simNumber
 		d.channel = int(packet.channelNumber)
 	}
-	d.recordDiagnostics(&packet, len(data))
+	d.recordDiagnostics(&packet)
 
 	if d.prevPacket != nil && (d.prevPacket.ts != packet.ts || d.prevPacket.pt != packet.pt) {
 		err := d.ProcessPrevPacket()
