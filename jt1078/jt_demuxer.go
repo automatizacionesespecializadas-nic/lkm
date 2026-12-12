@@ -58,7 +58,14 @@ func (d *Demuxer) ProcessPrevPacket() error {
 		if d.prevPacket.packetType == AudioFrameMark {
 			d.OnAudioPacket(index, codec, bytes, int64(d.prevPacket.ts))
 		} else if d.prevPacket.packetType < AudioFrameMark {
-			d.OnVideoPacket(index, codec, bytes, avformat.IsKeyFrame(codec, bytes), int64(d.prevPacket.ts), int64(d.prevPacket.ts), avformat.PacketTypeAnnexB)
+			// JT/T 1078 ya identifica el tipo de frame en la cabecera:
+			// 0=I, 1=P, 2=B. Esa marca del protocolo es la fuente primaria
+			// para segmentación HLS; el parser del payload queda como respaldo.
+			// Si el parser H264/H265 no reconoce el IDR, HLS espera el siguiente
+			// keyframe y puede acumular decenas de segundos antes de publicar.
+			isKeyFrame := d.prevPacket.packetType == VideoIFrameMark ||
+				avformat.IsKeyFrame(codec, bytes)
+			d.OnVideoPacket(index, codec, bytes, isKeyFrame, int64(d.prevPacket.ts), int64(d.prevPacket.ts), avformat.PacketTypeAnnexB)
 		}
 	}
 
