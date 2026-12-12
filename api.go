@@ -804,7 +804,7 @@ func (api *ApiServer) OnJT1078Talk(w http.ResponseWriter, r *http.Request) {
 	var receivedBytes uint64
 	var sentBlocks uint64
 
-	// El frontend actual transmite PCM16 LE; TalkSender lo convierte a G.711 A-law.
+	// El frontend transmite PCM16 LE; TalkSender lo enmarca en ADPCM-A Hisilicon (PT=26).
 	for {
 		messageType, audioData, err := conn.ReadMessage()
 		if err != nil {
@@ -827,7 +827,7 @@ func (api *ApiServer) OnJT1078Talk(w http.ResponseWriter, r *http.Request) {
 				sessionID, receivedBlocks, len(audioData), receivedBytes)
 		}
 
-		if err := sender.SendAudio(audioData, "pcm", "g711a"); err != nil {
+		if err := sender.SendAudio(audioData, "pcm", "adpcma"); err != nil {
 			log.Sugar.Errorf("Error enviando audio a source=%s bloque=%d bytes=%d: %v",
 				sessionID, receivedBlocks, len(audioData), err)
 			break
