@@ -11,6 +11,7 @@ import (
 type Demuxer struct {
 	avformat.BaseDemuxer
 	prevPacket       *Packet
+	hasPrevPacket    bool
 	sim              string
 	channel          int
 	lastError        string
@@ -192,7 +193,7 @@ func (d *Demuxer) Input(data []byte) (int, error) {
 	}
 	d.recordDiagnostics(&packet)
 
-	if d.prevPacket != nil && (d.prevPacket.ts != packet.ts || d.prevPacket.pt != packet.pt) {
+	if d.hasPrevPacket && d.prevPacket != nil && (d.prevPacket.ts != packet.ts || d.prevPacket.pt != packet.pt) {
 		err := d.ProcessPrevPacket()
 		if err != nil && err.Error() != d.lastError {
 			println(err.Error())
@@ -216,6 +217,7 @@ func (d *Demuxer) Input(data []byte) (int, error) {
 	}
 
 	*d.prevPacket = packet
+	d.hasPrevPacket = true
 	return len(data), nil
 }
 
