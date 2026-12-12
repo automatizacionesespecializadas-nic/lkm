@@ -16,6 +16,7 @@ import (
 	"github.com/lkmio/lkm/rtc"
 	"github.com/lkmio/lkm/stream"
 	"io"
+	"math"
 	"net"
 	"net/http"
 	"os"
@@ -823,8 +824,27 @@ func (api *ApiServer) OnJT1078Talk(w http.ResponseWriter, r *http.Request) {
 		receivedBlocks++
 		receivedBytes += uint64(len(audioData))
 		if receivedBlocks == 1 || receivedBlocks%50 == 0 {
-			log.Sugar.Infof("Talkback PCM recibido source=%s bloque=%d bytes_bloque=%d bytes_acumulados=%d",
-				sessionID, receivedBlocks, len(audioData), receivedBytes)
+			// Diagnóstico no invasivo: confirmar si el navegador realmente
+			// está entregando voz PCM o solamente silencio/ruido. No modifica
+			// ni normaliza las muestras que se envían al DVR.
+			var sumSq float64
+			var peak int32
+			var silent uint64
+			samples := len(audioData) / 2
+			for i := 0; i+1 < len(audioData); i += 2 {
+				v := int16(uint16(audioData[i]) | uint16(audioData[i+1])<<8)
+				av := int32(v)
+				if av < 0 { av = -av }
+				if av > peak { peak = av }
+				if av < 80 { silent++ }
+				sumSq += float64(v) * float64(v)
+			}
+			rms := 0.0
+			if samples > 0 { rms = math.Sqrt(sumSq / float64(samples)) }
+			silentPct := 0.0
+			if samples > 0 { silentPct = 100 * float64(silent) / float64(samples) }
+			log.Sugar.Infof("Talkback PCM recibido source=%s bloque=%d bytes_bloque=%d bytes_acumulados=%d pcm_samples=%d pcm_peak=%d pcm_rms=%.1f pcm_silent_pct=%.1f",
+				sessionID, receivedBlocks, len(audioData), receivedBytes, samples, peak, rms, silentPct)
 		}
 
 		if err := sender.SendAudio(audioData, "pcm", "g711a"); err != nil {
