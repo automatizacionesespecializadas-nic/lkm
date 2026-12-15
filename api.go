@@ -851,13 +851,10 @@ func (api *ApiServer) OnJT1078Talk(w http.ResponseWriter, r *http.Request) {
 				sessionID, receivedBlocks, len(audioData), receivedBytes, samples, peak, rms, silentPct)
 		}
 
-		targetCodec := "g711a"
-		if channelNumber == 1 {
-			// Streamax AD Plus CH1 usa el retorno ADPCM-A Hisilicon (PT=26).
-			// CH2 conserva exactamente el G.711 A-law (PT=6) que ya funciona.
-			targetCodec = "adpcma"
-		}
-		if err := sender.SendAudio(audioData, "pcm", targetCodec); err != nil {
+		// Restaurar el formato G.711 A-law (PT=6), que fue la salida de talkback
+		// validada anteriormente. El codec ADPCM-A observado en el uplink del DVR
+		// no demuestra que ese sea el formato requerido para el downlink.
+		if err := sender.SendAudio(audioData, "pcm", "g711a"); err != nil {
 			log.Sugar.Errorf("Error enviando audio a source=%s bloque=%d bytes=%d: %v",
 				sessionID, receivedBlocks, len(audioData), err)
 			break
