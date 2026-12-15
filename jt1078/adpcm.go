@@ -40,6 +40,10 @@ type ADPCMALayout struct {
 	BlockHeader bool
 	// HighNibbleFirst: true si el nibble alto se decodifica primero.
 	HighNibbleFirst bool
+	// NoHeaderSample: no emitir el predictor de la cabecera como muestra.
+	NoHeaderSample bool
+	// SkipState: omitir los 4 bytes de estado y conservar el estado entre tramas.
+	SkipState bool
 }
 
 // DefaultADPCMALayout es el formato IMA/WAV estandar. SUPOSICION: no esta
@@ -101,6 +105,13 @@ var ErrADPCMShort = errors.New("adpcm: trama demasiado corta")
 // y el llamador debe DESCARTAR ese audio (el video no se toca).
 func (d *ADPCMADecoder) Decode(frame []byte) ([]int16, error) {
 	data, _ := StripHiSiliconHeader(frame)
+	if d.Layout.SkipState {
+		if len(data) < 5 {
+			return nil, ErrADPCMShort
+		}
+		// El estado IMA se conserva entre tramas; solo se omite la cabecera.
+		return d.nibbles(make([]int16, 0, (len(data)-4)*2), data[4:]), nil
+	}
 	if d.Layout.BlockHeader {
 		if len(data) < 5 {
 			return nil, ErrADPCMShort
@@ -110,8 +121,10 @@ func (d *ADPCMADecoder) Decode(frame []byte) ([]int16, error) {
 		if d.index > 88 {
 			return nil, errors.New("adpcm: indice de estado invalido")
 		}
-		out := make([]int16, 0, 1+(len(data)-4)*2)
-		out = append(out, int16(d.pred))
+		out := make([]int16, 0, (len(data)-4)*2+1)
+		if !d.Layout.NoHeaderSample {
+			out = append(out, int16(d.pred))
+		}
 		data = data[4:]
 		out = d.nibbles(out, data)
 		return out, nil
@@ -190,12 +203,16 @@ func (d *ADPCMADecoder) ADPCMAFrameToG711A(frame []byte) (out []byte) {
 	return PCMToALaw(pcm)
 }
 
-// ADPCMALayoutFromEnv lee LKM_ADPCM_LAYOUT = A | B | C | D (por defecto A):
+// ADPCMALayoutFromEnv lee LKM_ADPCM_LAYOUT = A-H (por defecto A):
 //
-//	A: cabecera de estado IMA de 4 bytes, nibble bajo primero
-//	B: cabecera de estado IMA de 4 bytes, nibble alto primero
-//	C: sin cabecera de estado, nibble bajo primero
-//	D: sin cabecera de estado, nibble alto primero
+//	A: cabecera de estado IMA, nibble bajo primero, predictor como muestra
+//	B: cabecera de estado IMA, nibble alto primero, predictor como muestra
+//	C: sin cabecera IMA, nibble bajo primero, estado continuo
+//	D: sin cabecera IMA, nibble alto primero, estado continuo
+//	E: omite los 4 bytes de estado; estado continuo, nibble bajo primero
+//	F: cabecera IMA, nibble bajo primero, sin muestra extra del predictor
+//	G: como E, nibble alto primero
+//	H: como F, nibble alto primero
 //
 // Permite cambiar de layout desde Railway sin recompilar.
 func ADPCMALayoutFromEnv() ADPCMALayout {
@@ -206,6 +223,14 @@ func ADPCMALayoutFromEnv() ADPCMALayout {
 		return ADPCMALayout{BlockHeader: false, HighNibbleFirst: false}
 	case "D":
 		return ADPCMALayout{BlockHeader: false, HighNibbleFirst: true}
+	case "E":
+		return ADPCMALayout{SkipState: true}
+	case "F":
+		return ADPCMALayout{BlockHeader: true, NoHeaderSample: true}
+	case "G":
+		return ADPCMALayout{SkipState: true, HighNibbleFirst: true}
+	case "H":
+		return ADPCMALayout{BlockHeader: true, NoHeaderSample: true, HighNibbleFirst: true}
 	default:
 		return DefaultADPCMALayout
 	}
