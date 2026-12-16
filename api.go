@@ -23,6 +23,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -216,42 +217,98 @@ func (api *ApiServer) onWSFlv(sourceId string, w http.ResponseWriter, r *http.Re
 	}
 }
 
-func (api *ApiServer) onHttpFLV(sourceId string, w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Content-Type", "video/x-flv")
-	w.Header().Set("Connection", "Keep-Alive")
-	w.Header().Set("Transfer-Encoding", "chunked")
+type httpFlvResponseConn struct {
+	writer     http.ResponseWriter
+	request    *http.Request
+	controller *http.ResponseController
+	closed     chan struct{}
+	closeOnce  sync.Once
+	writeMu    sync.Mutex
+}
 
-	var conn net.Conn
-	if hj, ok := w.(http.Hijacker); !ok {
-		log.Sugar.Errorf("http-flv 拉流失败 不支持hijacking. source: %s remote: %s", sourceId, r.RemoteAddr)
-		http.Error(w, "webserver doesn't support hijacking", http.StatusInternalServerError)
-		return
-	} else {
-		w.WriteHeader(http.StatusOK)
-		var err error
-		if conn, _, err = hj.Hijack(); err != nil {
-			log.Sugar.Errorf("http-flv 拉流失败 source: %s remote: %s err: %s", sourceId, r.RemoteAddr, err.Error())
-			http.Error(w, err.Error(), http.StatusInternalServerError)
-			return
-		}
+type httpFlvAddr string
+
+func (a httpFlvAddr) Network() string { return "http-flv" }
+func (a httpFlvAddr) String() string  { return string(a) }
+
+func (c *httpFlvResponseConn) Read(p []byte) (int, error) {
+	select {
+	case <-c.request.Context().Done():
+		return 0, io.EOF
+	case <-c.closed:
+		return 0, net.ErrClosed
+	}
+}
+
+func (c *httpFlvResponseConn) Write(p []byte) (int, error) {
+	c.writeMu.Lock()
+	defer c.writeMu.Unlock()
+
+	select {
+	case <-c.closed:
+		return 0, net.ErrClosed
+	default:
 	}
 
+	// LKM's HTTP server has a finite WriteTimeout. Clear it for this
+	// long-lived response only; normal API requests keep their timeout.
+	if err := c.controller.SetWriteDeadline(time.Time{}); err != nil {
+		return 0, err
+	}
+	n, err := c.writer.Write(p)
+	if err != nil {
+		return n, err
+	}
+	if err = c.controller.Flush(); err != nil {
+		return n, err
+	}
+	return n, nil
+}
+
+func (c *httpFlvResponseConn) Close() error {
+	c.closeOnce.Do(func() { close(c.closed) })
+	return nil
+}
+
+func (c *httpFlvResponseConn) LocalAddr() net.Addr  { return httpFlvAddr("lkm") }
+func (c *httpFlvResponseConn) RemoteAddr() net.Addr { return httpFlvAddr(c.request.RemoteAddr) }
+func (c *httpFlvResponseConn) SetDeadline(time.Time) error      { return nil }
+func (c *httpFlvResponseConn) SetReadDeadline(time.Time) error  { return nil }
+func (c *httpFlvResponseConn) SetWriteDeadline(time.Time) error { return nil }
+
+func (api *ApiServer) onHttpFLV(sourceId string, w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "video/x-flv")
+	w.Header().Set("Cache-Control", "no-cache, no-store")
+	w.Header().Set("X-Accel-Buffering", "no")
+
+	controller := http.NewResponseController(w)
+	if err := controller.SetWriteDeadline(time.Time{}); err != nil {
+		log.Sugar.Errorf("http-flv no se pudo desactivar WriteTimeout source=%s err=%s", sourceId, err.Error())
+		http.Error(w, "streaming response deadline unavailable", http.StatusInternalServerError)
+		return
+	}
+	w.WriteHeader(http.StatusOK)
+	if err := controller.Flush(); err != nil {
+		log.Sugar.Warnf("http-flv no se pudo iniciar respuesta source=%s err=%s", sourceId, err.Error())
+		return
+	}
+
+	conn := &httpFlvResponseConn{
+		writer: w, request: r, controller: controller, closed: make(chan struct{}),
+	}
 	sink := flv.NewFLVSink(api.generateSinkID(r.RemoteAddr), sourceId, conn)
 	ok := stream.SubscribeStream(sink, r.URL.Query())
 	if utils.HookStateOK != ok {
-		log.Sugar.Warnf("http-flv 拉流失败 source: %s sink: %s", sourceId, sink.String())
+		log.Sugar.Warnf("http-flv拉流失败 source: %s sink: %s", sourceId, sink.String())
 		sink.Close()
 	} else {
-		log.Sugar.Infof("http-flv 拉流成功 source: %s sink: %s", sourceId, sink.String())
+		log.Sugar.Infof("http-flv拉流成功 source: %s sink: %s", sourceId, sink.String())
 	}
 
-	bytes := make([]byte, 64)
-	for {
-		if _, err := conn.Read(bytes); err != nil {
-			log.Sugar.Infof("http-flv 断开连接 sink:%s", sink.String())
-			sink.Close()
-			break
-		}
+	buffer := make([]byte, 1)
+	if _, err := conn.Read(buffer); err != nil {
+		log.Sugar.Infof("http-flv 断开连接 source=%s sink=%s", sourceId, sink.String())
+		sink.Close()
 	}
 }
 
