@@ -255,7 +255,17 @@ func (c *httpFlvResponseConn) Write(p []byte) (int, error) {
 	if err := c.controller.SetWriteDeadline(time.Time{}); err != nil {
 		return 0, err
 	}
-	n, err := c.writer.Write(p)
+	// The FLV muxer emits an internal HTTP-FLV block:
+	// [private block header][hex length + CRLF][FLV payload][CRLF].
+	// WebSocket-FLV already removes both framing layers with GetFLVTag.
+	// HTTP-FLV must do the same: net/http handles HTTP transfer framing,
+	// while the response body itself must begin with "FLV" and contain
+	// only FLV bytes. Forwarding p verbatim makes flv.js report Non-FLV.
+	payload := flv.GetFLVTag(p)
+	if len(payload) == 0 {
+		return 0, nil
+	}
+	n, err := c.writer.Write(payload)
 	if err != nil {
 		return n, err
 	}
