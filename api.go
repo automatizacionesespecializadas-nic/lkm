@@ -287,12 +287,10 @@ func (api *ApiServer) onHttpFLV(sourceId string, w http.ResponseWriter, r *http.
 		http.Error(w, "streaming response deadline unavailable", http.StatusInternalServerError)
 		return
 	}
-	w.WriteHeader(http.StatusOK)
-	if err := controller.Flush(); err != nil {
-		log.Sugar.Warnf("http-flv no se pudo iniciar respuesta source=%s err=%s", sourceId, err.Error())
-		return
-	}
 
+	// No confirmar HTTP 200 antes de comprobar que la fuente JT1078 existe.
+	// Si SubscribeStream falla, responder 503 sin entregar un cuerpo vacío
+	// con Content-Type video/x-flv: flv.js lo interpreta como "Non-FLV".
 	conn := &httpFlvResponseConn{
 		writer: w, request: r, controller: controller, closed: make(chan struct{}),
 	}
@@ -301,8 +299,19 @@ func (api *ApiServer) onHttpFLV(sourceId string, w http.ResponseWriter, r *http.
 	if utils.HookStateOK != ok {
 		log.Sugar.Warnf("http-flv拉流失败 source: %s sink: %s", sourceId, sink.String())
 		sink.Close()
-	} else {
-		log.Sugar.Infof("http-flv拉流成功 source: %s sink: %s", sourceId, sink.String())
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		http.Error(w, "JT1078 source unavailable for HTTP-FLV", http.StatusServiceUnavailable)
+		return
+	}
+	log.Sugar.Infof("http-flv拉流成功 source: %s sink: %s", sourceId, sink.String())
+
+	// La suscripción ya está confirmada. Si el sink ya escribió la cabecera
+	// FLV, Flush la entrega; si aún espera el primer paquete, deja abierta
+	// una respuesta HTTP-FLV válida sin adelantar un 200 a fuentes inexistentes.
+	if err := controller.Flush(); err != nil {
+		log.Sugar.Warnf("http-flv no se pudo iniciar respuesta source=%s err=%s", sourceId, err.Error())
+		sink.Close()
+		return
 	}
 
 	buffer := make([]byte, 1)
