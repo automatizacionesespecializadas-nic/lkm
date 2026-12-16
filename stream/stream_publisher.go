@@ -229,10 +229,23 @@ func (t *transStreamPublisher) CreateDefaultOutStreams() {
 		t.createRecordSink()
 	}
 
-	// 创建HLS输出流
+	// 创建HLS输出流。HLS在此服务中用于播放视频；音频接收由
+	// FLV/JT1078音频路径处理。不要把ADPCMA/音频转码包送入TS muxer：
+	// 某些DVR的ADPCMA帧会使mpeg.TSMuxer.Input返回 un consumo inválido
+	// y puede provocar un panic que reinicia todo LKM.
 	if AppConfig.Hls.Enable {
-		streams := t.originTracks.All()
-		utils.Assert(len(streams) > 0)
+		originStreams := t.originTracks.All()
+		streams := make([]*Track, 0, len(originStreams))
+		for _, track := range originStreams {
+			if track != nil && track.Stream != nil && utils.AVMediaTypeVideo == track.Stream.MediaType {
+				streams = append(streams, track)
+			}
+		}
+
+		if len(streams) == 0 {
+			log.Sugar.Warnf("No se crea HLS sin video source: %s", t.source)
+			return
+		}
 
 		hlsStream, err := t.CreateTransStream(TransStreamHls, streams, nil)
 		if err != nil {
