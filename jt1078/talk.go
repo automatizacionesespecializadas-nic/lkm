@@ -42,7 +42,6 @@ type TalkSender struct {
 	sentPackets uint64
 	pcmMu       sync.Mutex
 	pcmBuffer   []int16
-	pcmaBuffer  []byte
 }
 
 func NewTalkSender(s *Session) *TalkSender {
@@ -174,44 +173,16 @@ func (t *TalkSender) SendAudio(raw []byte, inputFormat string, targetCodec strin
 		}
 	default:
 		pt := byte(PTAudioG711A)
-		const frameSamples = 320 // JT1078 audio frame: 40 ms at 8 kHz.
+		var payload []byte
 		if strings.ToLower(inputFormat) == "pcma" {
-			// Keep incoming G.711A input aligned to complete 40 ms frames.
-			t.pcmMu.Lock()
-			t.pcmaBuffer = append(t.pcmaBuffer, raw...)
-			for len(t.pcmaBuffer) >= frameSamples {
-				payload := append([]byte(nil), t.pcmaBuffer[:frameSamples]...)
-				t.pcmaBuffer = t.pcmaBuffer[frameSamples:]
-				frames = append(frames, audioFrame{pt: pt, payload: payload})
-			}
-			pending := len(t.pcmaBuffer)
-			t.pcmMu.Unlock()
-			if len(frames) == 0 {
-				lkmLog.Sugar.Debugf("JT1078 talkback G711A en buffer source=%s input_bytes=%d pending_samples=%d", sessionID, len(raw), pending)
-				return nil
-			}
+			payload = raw
 		} else {
-			// Browser AudioWorklet packet sizes vary with the hardware sample
-			// rate (e.g. 372 samples at 44.1 kHz input). Reassemble PCM and emit
-			// fixed 320-sample frames so the DVR always receives 40 ms packets.
-			pcm := bytesToPCM16LE(raw)
-			t.pcmMu.Lock()
-			t.pcmBuffer = append(t.pcmBuffer, pcm...)
-			for len(t.pcmBuffer) >= frameSamples {
-				samples := append([]int16(nil), t.pcmBuffer[:frameSamples]...)
-				t.pcmBuffer = t.pcmBuffer[frameSamples:]
-				payload := PCMToALaw(samples)
-				if len(payload) > 0 {
-					frames = append(frames, audioFrame{pt: pt, payload: payload})
-				}
-			}
-			pending := len(t.pcmBuffer)
-			t.pcmMu.Unlock()
-			if len(frames) == 0 {
-				lkmLog.Sugar.Debugf("JT1078 talkback PCM en buffer source=%s input_bytes=%d pending_samples=%d codec=g711a", sessionID, len(raw), pending)
-				return nil
-			}
+			payload = PCMToALaw(bytesToPCM16LE(raw))
 		}
+		if len(payload) == 0 {
+			return nil
+		}
+		frames = append(frames, audioFrame{pt: pt, payload: payload})
 	}
 
 	is2019 := demuxer.version == 2019
