@@ -412,13 +412,15 @@ func (api *ApiServer) OnSourceList(w http.ResponseWriter, r *http.Request) {
 	sources := stream.SourceManager.All()
 
 	type SourceDetails struct {
-		ID        string    `json:"id"`
-		Protocol  string    `json:"protocol"`
-		Time      time.Time `json:"time"`
-		SinkCount int       `json:"sink_count"`
-		Bitrate   string    `json:"bitrate"`
-		Tracks    []string  `json:"tracks"`
-		Urls      []string  `json:"urls"`
+		ID             string     `json:"id"`
+		Protocol       string     `json:"protocol"`
+		Time           time.Time  `json:"time"`
+		SinkCount      int        `json:"sink_count"`
+		Bitrate        string     `json:"bitrate"`
+		Tracks         []string   `json:"tracks"`
+		Urls           []string   `json:"urls"`
+		LastPacketTime *time.Time `json:"last_packet_time,omitempty"`
+		SessionID      string     `json:"session_id,omitempty"`
 	}
 
 	var details []SourceDetails
@@ -429,14 +431,26 @@ func (api *ApiServer) OnSourceList(w http.ResponseWriter, r *http.Request) {
 			codecs = append(codecs, track.Stream.CodecID.String())
 		}
 
+		var lastPacketTime *time.Time
+		var sessionID string
+		if source.GetType() == stream.SourceType1078 {
+			packetTime := source.LastPacketTime()
+			if !packetTime.IsZero() {
+				lastPacketTime = &packetTime
+			}
+			sessionID = source.GetSessionID()
+		}
+
 		details = append(details, SourceDetails{
-			ID:        source.GetID(),
-			Protocol:  source.GetType().String(),
-			Time:      source.CreateTime(),
-			SinkCount: source.GetTransStreamPublisher().SinkCount(),
-			Bitrate:   strconv.Itoa(source.GetBitrateStatistics().PreviousSecond()/1024) + "KBS",
-			Tracks:    codecs,
-			Urls:      stream.GetStreamPlayUrls(source.GetID()),
+			ID:             source.GetID(),
+			Protocol:       source.GetType().String(),
+			Time:           source.CreateTime(),
+			SinkCount:      source.GetTransStreamPublisher().SinkCount(),
+			Bitrate:        strconv.Itoa(source.GetBitrateStatistics().PreviousSecond()/1024) + "KBS",
+			Tracks:         codecs,
+			Urls:           stream.GetStreamPlayUrls(source.GetID()),
+			LastPacketTime: lastPacketTime,
+			SessionID:      sessionID,
 		})
 	}
 
