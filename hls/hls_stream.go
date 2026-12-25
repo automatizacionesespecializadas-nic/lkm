@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"unsafe"
 )
 
@@ -34,6 +35,7 @@ type TransStream struct {
 	tsFormat       string   // ts文件名格式
 	duration       int      // 切片时长, 单位秒
 	playlistLength int      // 最大切片文件个数
+	publishAfterSegments int // 已完成多少个切片后才发布播放列表
 
 	PlaylistFormat    *string                                 // 位于内存中的m3u8播放列表，每个sink都引用指针地址.
 	PlaylistFormatPtr []*collections.ReferenceCounter[[]byte] // string指针转byte[], 方便发送给sink
@@ -86,11 +88,18 @@ func (t *TransStream) Input(packet *avformat.AVPacket, index int) ([]*collection
 	}
 
 	// 缓存完第二个切片, 才响应发送m3u8文件. 如果一个切片就发, 播放器缓存少会卡顿.
-	if newSegment && t.M3U8Writer.Size() > 1 {
+	if newSegment && t.M3U8Writer.Size() >= maxInt(t.publishAfterSegments, 2) {
 		return t.PlaylistFormatPtr, -1, true, nil
 	}
 
 	return nil, -1, true, nil
+}
+
+func maxInt(value, fallback int) int {
+	if value > 0 {
+		return value
+	}
+	return fallback
 }
 
 func (t *TransStream) AddTrack(track *stream.Track) (int, error) {
@@ -315,5 +324,21 @@ func TransStreamFactory(source stream.Source, _ stream.TransStreamProtocol, _ []
 	// 删除旧的切片文件
 	//go DeleteOldSegments(id)
 
-	return NewTransStream(stream.AppConfig.Hls.M3U8Dir(id), stream.AppConfig.Hls.M3U8Format(id), stream.AppConfig.Hls.TSFormat(id), "", stream.AppConfig.Hls.Duration, stream.AppConfig.Hls.PlaylistLength, startSeq, playlistFormat, writer)
+	segmentDuration := stream.AppConfig.Hls.Duration
+	transStream, err := NewTransStream(stream.AppConfig.Hls.M3U8Dir(id), stream.AppConfig.Hls.M3U8Format(id), stream.AppConfig.Hls.TSFormat(id), "", segmentDuration, stream.AppConfig.Hls.PlaylistLength, startSeq, playlistFormat, writer)
+	if err != nil {
+		return nil, err
+	}
+
+	// Low-latency profile is restricted to the verified N9 Pro JT1078 SIM.
+	// Other JT1078 devices (including Streamax) keep the global HLS settings.
+	if strings.HasPrefix(id, "88127000001/") {
+		if hlsStream, ok := transStream.(*TransStream); ok {
+			hlsStream.duration = 1
+			hlsStream.publishAfterSegments = 1
+			log.Sugar.Infof("N9 Pro low-latency HLS enabled source: %s segment_duration=1 publish_after_segments=1", id)
+		}
+	}
+
+	return transStream, nil
 }
