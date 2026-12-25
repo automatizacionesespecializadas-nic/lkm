@@ -88,8 +88,14 @@ func (t *TransStream) Input(packet *avformat.AVPacket, index int) ([]*collection
 		t.ctx.writeBufferSize += mpeg.TsPacketSize
 	}
 
-	// 缓存完第二个切片, 才响应发送m3u8文件. 如果一个切片就发, 播放器缓存少会卡顿.
-	if newSegment && t.M3U8Writer.Size() >= maxInt(t.publishAfterSegments, 2) {
+	// Keep the two-segment safety floor for existing devices. N9 Pro has
+	// a channel-specific 1-second HLS pipeline, so publish after its first
+	// completed segment instead of forcing an extra segment of live delay.
+	minSegments := maxInt(t.publishAfterSegments, 2)
+	if strings.HasPrefix(t.sourceID, "88127000001/") {
+		minSegments = maxInt(t.publishAfterSegments, 1)
+	}
+	if newSegment && t.M3U8Writer.Size() >= minSegments {
 		if strings.HasPrefix(t.sourceID, "88127000001/") {
 			log.Sugar.Infof("N9 HLS playlist published source=%s segments=%d latest_seq=%d", t.sourceID, t.M3U8Writer.Size(), t.ctx.segmentSeq-1)
 		}
