@@ -36,6 +36,7 @@ type TransStream struct {
 	duration       int      // 切片时长, 单位秒
 	playlistLength int      // 最大切片文件个数
 	publishAfterSegments int // 已完成多少个切片后才发布播放列表
+	sourceID string // JT1078 source identifier, used for scoped diagnostics
 
 	PlaylistFormat    *string                                 // 位于内存中的m3u8播放列表，每个sink都引用指针地址.
 	PlaylistFormatPtr []*collections.ReferenceCounter[[]byte] // string指针转byte[], 方便发送给sink
@@ -89,6 +90,9 @@ func (t *TransStream) Input(packet *avformat.AVPacket, index int) ([]*collection
 
 	// 缓存完第二个切片, 才响应发送m3u8文件. 如果一个切片就发, 播放器缓存少会卡顿.
 	if newSegment && t.M3U8Writer.Size() >= maxInt(t.publishAfterSegments, 2) {
+		if strings.HasPrefix(t.sourceID, "88127000001/") {
+			log.Sugar.Infof("N9 HLS playlist published source=%s segments=%d latest_seq=%d", t.sourceID, t.M3U8Writer.Size(), t.ctx.segmentSeq-1)
+		}
 		return t.PlaylistFormatPtr, -1, true, nil
 	}
 
@@ -138,6 +142,9 @@ func (t *TransStream) flushSegment(end bool) error {
 
 	// 更新m3u8列表
 	duration := float32(t.muxer.Duration()) / 90000
+	if strings.HasPrefix(t.sourceID, "88127000001/") {
+		log.Sugar.Infof("N9 HLS segment completed source=%s seq=%d duration=%.3fs bytes=%d", t.sourceID, t.ctx.segmentSeq, duration, t.ctx.writeBufferSize)
+	}
 	t.M3U8Writer.AddSegment(duration, t.ctx.url, t.ctx.segmentSeq, t.ctx.path)
 	m3u8Txt := t.M3U8Writer.String()
 
@@ -328,6 +335,9 @@ func TransStreamFactory(source stream.Source, _ stream.TransStreamProtocol, _ []
 	transStream, err := NewTransStream(stream.AppConfig.Hls.M3U8Dir(id), stream.AppConfig.Hls.M3U8Format(id), stream.AppConfig.Hls.TSFormat(id), "", segmentDuration, stream.AppConfig.Hls.PlaylistLength, startSeq, playlistFormat, writer)
 	if err != nil {
 		return nil, err
+	}
+	if hlsStream, ok := transStream.(*TransStream); ok {
+		hlsStream.sourceID = id
 	}
 
 	// Low-latency profile is restricted to the verified N9 Pro JT1078 SIM.
